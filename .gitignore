@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+.DS_Store
+*.log
+
+# Local outputs / exports
+*.geojson
+*.csv
+!examples/*.csv
+
+# Secrets — never commit these
+.env
+*.token
+hf_token.txt
+
+# Large local model caches
+.cache/

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cam2Coords — AI-Powered Image-to-GPS Geolocation</title>
+<meta name="description" content="Estimate real-world GPS coordinates of any point in a photo using metric monocular depth estimation and camera geometry.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="container">
+    <p class="eyebrow">Computer Vision · Geospatial · Deep Learning</p>
+    <h1>🛰️ Cam2Coords</h1>
+    <p class="tagline">AI-powered GPS coordinate estimation from a single image.</p>
+    <p class="hero-sub">
+      Upload a photo, give the camera's GPS position and compass bearing, click a point —
+      get back that point's real-world latitude and longitude.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="YOUR_COLAB_NOTEBOOK_URL" target="_blank" rel="noopener">▶ Open in Google Colab</a>
+      <a class="btn btn-secondary" href="YOUR_GITHUB_URL" target="_blank" rel="noopener">View on GitHub</a>
+    </div>
+    <p class="hero-note">Free GPU demo via Colab — no installation required.</p>
+  </div>
+</header>
+
+<main>
+
+  <section class="section">
+    <div class="container">
+      <h2>Demo</h2>
+      <div class="media-frame">
+        <img src="assets/demo.gif" alt="Cam2Coords demo walkthrough" loading="lazy">
+      </div>
+      <p class="caption">Upload → set camera GPS &amp; azimuth → process → click a point → get coordinates.</p>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="container">
+      <h2>How It Works</h2>
+      <div class="pipeline">
+        <div class="pipeline-step">📷<span>Photo</span></div>
+        <div class="arrow">→</div>
+        <div class="pipeline-step">🧠<span>Depth Anything V3</span></div>
+        <div class="arrow">→</div>
+        <div class="pipeline-step">📐<span>Pinhole Unprojection</span></div>
+        <div class="arrow">→</div>
+        <div class="pipeline-step">🧭<span>Camera → NED</span></div>
+        <div class="arrow">→</div>
+        <div class="pipeline-step">🌍<span>WGS84</span></div>
+        <div class="arrow">→</div>
+        <div class="pipeline-step">📍<span>GPS Coordinates</span></div>
+      </div>
+      <p class="body-text">
+        A metric monocular depth model estimates real-world distance for every pixel in the photo.
+        The selected pixel is unprojected through a pinhole-camera model into a 3-D point in the
+        camera's own frame, rotated into a North-East-Down world frame using the camera's compass
+        bearing, and converted into WGS84 latitude/longitude.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>Key Features</h2>
+      <div class="grid">
+        <div class="card"><h3>Click-to-Select</h3><p>No manual pixel typing — click directly on the image to choose a target.</p></div>
+        <div class="card"><h3>Metric Depth</h3><p>Depth Anything V3 provides real-world-scale depth, not just relative ordering.</p></div>
+        <div class="card"><h3>Explicit Geometry</h3><p>Full pinhole + NED + WGS84 pipeline — not a black-box coordinate guess.</p></div>
+        <div class="card"><h3>GIS Export</h3><p>Download results as GeoJSON or CSV for QGIS, ArcGIS, or geopandas.</p></div>
+        <div class="card"><h3>Google Maps Links</h3><p>One click to open any estimated coordinate on a map.</p></div>
+        <div class="card"><h3>Honest Uncertainty</h3><p>No fabricated confidence scores — documented, real limitations instead.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="container">
+      <h2>Technical Stack</h2>
+      <ul class="stack-list">
+        <li>Depth Anything V3 (metric monocular depth estimation)</li>
+        <li>PyTorch + Hugging Face Transformers</li>
+        <li>Pinhole camera model &amp; NED coordinate rotation</li>
+        <li>WGS84 geodesy (spherical approximation)</li>
+        <li>Gradio interactive UI</li>
+        <li>Google Colab (free T4 GPU inference)</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>Example</h2>
+      <div class="example-flow">
+        <div class="example-step"><strong>Input:</strong> street photo, camera at 28.6139°N, 77.2090°E, azimuth 45°</div>
+        <div class="example-step"><strong>Action:</strong> click on a lamp post in the frame</div>
+        <div class="example-step"><strong>Output:</strong> estimated lat/lon of that lamp post + distance + Google Maps link</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="container">
+      <h2>Limitations</h2>
+      <ul class="limits-list">
+        <li>Assumes a level camera — pitch/roll are not corrected</li>
+        <li>Assumes an ideal pinhole lens — no distortion correction</li>
+        <li>Spherical-Earth approximation (&lt;0.3% error within 10 km)</li>
+        <li>Monocular depth typically has ±10–30% scene-level error</li>
+        <li>GPS error scales linearly with azimuth error and distance</li>
+      </ul>
+      <p class="body-text">Not survey-grade GPS. Treat results as estimates.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>Future Work</h2>
+      <ul class="limits-list">
+        <li>Automatic mobile GPS + compass sensor input</li>
+        <li>Phone IMU integration for pitch/roll correction</li>
+        <li>Object detection / segmentation for automatic target selection</li>
+        <li>Multi-point selection and batch mapping</li>
+        <li>Camera calibration and lens-distortion correction</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section alt cta-section">
+    <div class="container">
+      <h2>Try It</h2>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="YOUR_COLAB_NOTEBOOK_URL" target="_blank" rel="noopener">▶ Open in Google Colab</a>
+        <a class="btn btn-secondary" href="YOUR_GITHUB_URL" target="_blank" rel="noopener">View Source on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="container">
+    <p>Cam2Coords — built with Depth Anything V3, PyTorch, and Gradio. MIT License.</p>
+  </div>
+</footer>
+
+</body>
+</html>
