@@ -2,7 +2,9 @@
 
 **AI-powered GPS coordinate estimation from a single image.**
 
-**Status**: `WORK IN PROGRESS`
+**Status**: **Active Development**
+- core image-to-world projection pipeline implemented.
+- accuracy benchmarking and persistent deployment ongoing.
 
 ## Overview
 
