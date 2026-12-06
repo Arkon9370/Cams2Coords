@@ -4,7 +4,7 @@
 2. Use a real, shareable photograph of a recognizable target with known camera coordinates and true bearing. Strip sensitive metadata if you do not intend to show it publicly. Record camera position, azimuth and tilt for the demonstration.
 3. Run the launch cell and open the temporary Gradio link. Upload the photo and process it. Wait for the first checkpoint download and inference to finish before recording.
 4. At a readable browser size, record the photo and metric depth panel, click two visible targets, calculate each coordinate and show the results and interactive map. Demonstrate one GIS download.
-5. Save a screenshot of the results and a short GIF alongside it in `assets/`. If adding either to the static Space, copy the corresponding file to `hf-static/assets/` and add it to `index.html` with alt text. Record photo provenance and whether the shown coordinates are independently measured.
+5. Save a screenshot of the results and a short GIF alongside it in `assets/`. If adding either to the static Space, create `hf-static/assets/` and copy the corresponding file there and add it to `index.html` with alt text. Record photo provenance and whether the shown coordinates are independently measured.
 
 To record GPU memory, foreground inference time and actual output values, run the following in a Python cell with the repo on the import path and a local copy of the photo.
 
