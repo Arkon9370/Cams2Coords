@@ -1,0 +1,2 @@
+image_path,cam_lat,cam_lon,azimuth_deg,px,py,true_lat,true_lon,focal_px,hfov_deg,true_range_m
+# your_photo.jpg,camera_latitude,camera_longitude,true_bearing,pixel_x,pixel_y,target_latitude,target_longitude,,,optional_slant_range
