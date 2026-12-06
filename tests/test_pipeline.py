@@ -7,7 +7,7 @@ from PIL import Image
 
 import config
 from geometry import pixel_to_camera_point
-from model import FakeDepthEstimator, Intrinsics, _adapt_prediction
+from model import DepthEstimator, FakeDepthEstimator, Intrinsics, _adapt_prediction
 from pipeline import choose_intrinsics, locate, prepare_photo
 from utils import depth_preview, load_image
 
@@ -78,3 +78,11 @@ def test_da3_adapter_preserves_the_processed_frame_and_metric_values():
     undefined = replace(result, depth_metres=np.full_like(depth, np.nan))
     with pytest.raises(ValueError, match="undefined"):
         locate(undefined, (1, 0), 0, 0, 0)
+
+
+def test_da3_rejects_invalid_image_before_loading():
+    estimator = DepthEstimator(process_resolution=504)
+    with pytest.raises(ValueError, match="uint8 RGB"):
+        estimator.infer(np.zeros((100, 100), dtype=np.uint8))
+    with pytest.raises(ValueError, match="too narrow"):
+        estimator.infer(np.zeros((4, 1000, 3), dtype=np.uint8))

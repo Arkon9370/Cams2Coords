@@ -56,4 +56,7 @@ def depth_preview(depth: np.ndarray, sky: np.ndarray) -> tuple[np.ndarray, str]:
     low, high = float(depth[valid].min()), float(depth[valid].max())
     span = high - low or 1.0
     rgb[valid] = colormaps["plasma"]((depth[valid] - low) / span, bytes=True)[:, :3]
-    return rgb, f"Depth legend · {low:.2f} m (purple) to {high:.2f} m (yellow at varying depth). Black marks sky or missing depth."
+    legend = f"{low:.2f} m (purple)"
+    if low != high:
+        legend += f" to {high:.2f} m (yellow)"
+    return rgb, f"Depth legend · {legend}. Black marks sky or missing depth."

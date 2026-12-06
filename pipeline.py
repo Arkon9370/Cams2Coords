@@ -43,7 +43,10 @@ def choose_intrinsics(
     elif hfov_deg is not None:
         if not 0 < hfov_deg < 180:
             raise ValueError("Horizontal field of view must be between 0 and 180 degrees (exclusive).")
-        focal_px = width / (2 * math.tan(math.radians(hfov_deg) / 2))
+        half_angle = math.radians(hfov_deg) / 2
+        if half_angle == 0:
+            raise ValueError("Horizontal field of view is too small to calculate the focal length.")
+        focal_px = width / (2 * math.tan(half_angle))
         source = "Manual horizontal FOV"
     elif use_exif and equivalent is not None and math.isfinite(equivalent) and equivalent > 0:
         focal_px = equivalent * math.hypot(width, height) / math.hypot(36, 24)

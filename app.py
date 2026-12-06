@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import os
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
@@ -33,6 +34,25 @@ def on_pixel_select(evt: gr.SelectData):
     return (int(x), int(y)), f"Selected pixel ({x}, {y})"
 
 
+def optional_number(value: float | None) -> float | None:
+    return None if value is None or math.isnan(value) else value
+
+
+def parse_override(text: str | None, label: str) -> float | None:
+    if not text or not text.strip():
+        return None
+    try:
+        return float(text)
+    except ValueError as exc:
+        raise ValueError(f"Enter {label} as a number.") from exc
+
+
+def resolve_intrinsics(prepared, focal_text, hfov_text, use_exif):
+    focal = parse_override(focal_text, "focal length")
+    hfov = parse_override(hfov_text, "horizontal field of view") if focal is None else None
+    return choose_intrinsics(prepared, focal, hfov, use_exif)
+
+
 def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.Blocks:
     estimator = estimator or (FakeDepthEstimator(ramp=(0.01, 0.02)) if mock else DepthEstimator())
 
@@ -49,16 +69,19 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
         with gr.Row():
             upload = gr.File(label="Camera photo", file_types=["image"], type="filepath")
             with gr.Column():
-                lat = gr.Number(label="Camera latitude (°)", value=0)
-                lon = gr.Number(label="Camera longitude (°)", value=0)
-                azimuth = gr.Number(label="Camera azimuth clockwise from north (°)", value=0)
+                default = 0 if mock else None
+                lat = gr.Number(label="Camera latitude (°)", value=default, placeholder="−90 to 90")
+                lon = gr.Number(label="Camera longitude (°)", value=default, placeholder="−180 to 180")
+                azimuth = gr.Number(
+                    label="Camera azimuth clockwise from north (°)", value=default, placeholder="0 to 360"
+                )
         with gr.Accordion("Camera attitude and declination", open=False), gr.Row():
             pitch = gr.Number(label="Pitch (°)", value=0, info="Positive tilts the lens up.")
             roll = gr.Number(label="Roll (°)", value=0, info="Positive tilts camera right down.")
             declination = gr.Number(label="Magnetic declination (°)", value=0, info="East positive. Use zero for true bearings.")
         with gr.Accordion("Advanced: override intrinsics", open=False), gr.Row():
-            focal = gr.Number(label="Focal length (px)", info="Pixels in the original, upright photo.")
-            hfov = gr.Number(label="Horizontal field of view (°)")
+            focal = gr.Textbox(label="Focal length (px)", info="Pixels in the original, upright photo.")
+            hfov = gr.Textbox(label="Horizontal field of view (°)")
             use_exif = gr.Checkbox(label="Use 35 mm equivalent EXIF focal length when available")
 
         process = gr.Button("Process Image", variant="primary")
@@ -88,7 +111,7 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
 
         def show_intrinsics(prepared, focal_px, field_of_view, exif):
             try:
-                chosen = choose_intrinsics(prepared, focal_px, field_of_view, exif)
+                chosen = resolve_intrinsics(prepared, focal_px, field_of_view, exif)
                 return intrinsics_status(chosen)
             except ValueError as exc:
                 return str(exc)
@@ -129,10 +152,11 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
                 raise gr.Error("Click the processed photo to select a point.")
             pixels = (*saved_pixels, xy) if xy not in saved_pixels else saved_pixels
             try:
-                chosen = choose_intrinsics(prepared, focal_px, field_of_view, exif)
+                chosen = resolve_intrinsics(prepared, focal_px, field_of_view, exif)
                 current = tuple(
                     locate(chosen, position, latitude, longitude, az, f"Target {index}",
-                           pitch_deg=pitch_deg, roll_deg=roll_deg, declination_deg=declination_deg)
+                           pitch_deg=optional_number(pitch_deg), roll_deg=optional_number(roll_deg),
+                           declination_deg=optional_number(declination_deg))
                     for index, position in enumerate(pixels, start=1)
                 )
             except ValueError as exc:

@@ -74,9 +74,9 @@ class DepthEstimator:
     ):
         self.model_id = config.MODELS[model_key]
         self.device = device
-        self.process_resolution = process_resolution or int(
-            os.getenv("CAM2COORDS_DA3_RESOLUTION", str(config.DA3_PROCESS_RESOLUTION))
-        )
+        if process_resolution is None:
+            process_resolution = int(os.getenv("CAM2COORDS_DA3_RESOLUTION", str(config.DA3_PROCESS_RESOLUTION)))
+        self.process_resolution = process_resolution
         if self.process_resolution < 56 or self.process_resolution % 14:
             raise ValueError("DA3 resolution must be a multiple of 14 and at least 56 pixels.")
         self.checkpoint_dir = checkpoint_dir
@@ -112,6 +112,11 @@ class DepthEstimator:
             raise ModelError("Could not load the DA3 checkpoint. Check your network, disk space and installation.") from exc
 
     def infer(self, image_np: np.ndarray) -> DepthResult:
+        if image_np.ndim != 3 or image_np.shape[2] != 3 or image_np.dtype != np.uint8 or not image_np.size:
+            raise ValueError("Expected a non-empty uint8 RGB image.")
+        height, width = image_np.shape[:2]
+        if round(min(height, width) * self.process_resolution / max(height, width)) < 7:
+            raise ValueError("This image is too narrow at the selected DA3 resolution. Try a less elongated crop.")
         try:
             import torch
         except ImportError as exc:
