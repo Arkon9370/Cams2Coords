@@ -11,13 +11,15 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 import gradio as gr
 
 from exports import write_export
-from gps import google_maps_link, points_to_csv, points_to_geojson
+from gps import google_maps_link, points_to_csv, points_to_geojson, points_to_kml
+from map_preview import render_map
 from model import DepthEstimator, Estimator, FakeDepthEstimator, ModelError
 from pipeline import choose_intrinsics, intrinsics_status, locate, prepare_photo
 from utils import depth_preview
 
 log = logging.getLogger(__name__)
 UPLOAD_PROMPT = "Upload a photo and select **Process Image**."
+CLICK_PROMPT = "Click the processed photo."
 
 
 def process_image(path, estimator: Estimator):
@@ -37,11 +39,12 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
     with gr.Blocks(title="Cam2Coords", delete_cache=(3600, 3600)) as demo:
         photo = gr.State()
         pixel = gr.State()
-        target = gr.State()
+        target_pixels = gr.State(())
+        targets = gr.State(())
         gr.Markdown("# Cam2Coords")
         if mock:
             gr.Markdown("**Mock mode** · Coordinates use synthetic depth.")
-        gr.Markdown("Estimate a target’s coordinates from a photo, camera location and bearing.")
+        gr.Markdown("Estimate target coordinates from a photo, camera location and bearing.")
 
         with gr.Row():
             upload = gr.File(label="Camera photo", file_types=["image"], type="filepath")
@@ -53,25 +56,35 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
             pitch = gr.Number(label="Pitch (°)", value=0, info="Positive tilts the lens up.")
             roll = gr.Number(label="Roll (°)", value=0, info="Positive tilts camera right down.")
             declination = gr.Number(label="Magnetic declination (°)", value=0, info="East positive. Use zero for true bearings.")
-        with gr.Accordion("Advanced: override intrinsics", open=False):
-            with gr.Row():
-                focal = gr.Number(label="Focal length (px)", info="Pixels in the original, upright photo.")
-                hfov = gr.Number(label="Horizontal field of view (°)")
-                use_exif = gr.Checkbox(label="Use 35 mm equivalent EXIF focal length when available")
+        with gr.Accordion("Advanced: override intrinsics", open=False), gr.Row():
+            focal = gr.Number(label="Focal length (px)", info="Pixels in the original, upright photo.")
+            hfov = gr.Number(label="Horizontal field of view (°)")
+            use_exif = gr.Checkbox(label="Use 35 mm equivalent EXIF focal length when available")
 
         process = gr.Button("Process Image", variant="primary")
         status = gr.Markdown(UPLOAD_PROMPT, elem_id="depth-status")
         with gr.Row():
-            click_image = gr.Image(label="Processed photo · click to select", interactive=False, height=400,
-                                   elem_id="click-image", format="png", show_fullscreen_button=False, show_download_button=False)
+            click_image = gr.Image(
+                label="Processed photo · click to select", interactive=False, height=400,
+                elem_id="click-image", format="png", show_fullscreen_button=False, show_download_button=False,
+            )
             preview = gr.Image(label="Metric depth", interactive=False, height=400, format="png")
-        selected = gr.Markdown("Click the processed photo.", elem_id="selected-pixel")
-        calculate = gr.Button("Calculate GPS", variant="primary")
+        selected = gr.Markdown(CLICK_PROMPT, elem_id="selected-pixel")
+        with gr.Row():
+            calculate = gr.Button("Calculate GPS & Add Target", variant="primary")
+            clear_targets = gr.Button("Clear targets")
         result = gr.Markdown(elem_id="gps-result")
+        table = gr.Dataframe(
+            headers=["Target", "Pixel", "Latitude", "Longitude", "Depth (m)", "Horizontal distance (m)"],
+            datatype=["str", "str", "str", "str", "str", "str"], value=[], interactive=False,
+            label="Targets", elem_id="target-table",
+        )
+        map_preview = gr.HTML(elem_id="target-map")
         with gr.Row():
             geojson = gr.Button("Export GeoJSON")
             csv = gr.Button("Export CSV")
-        exported_file = gr.File(label="Download export")
+            kml = gr.Button("Export KML")
+        exported_file = gr.File(label="Download export", elem_id="download-export")
 
         def show_intrinsics(prepared, focal_px, field_of_view, exif):
             try:
@@ -91,47 +104,69 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
                 log.exception("Image processing failed")
                 prepared = image = rgb = None
                 message = "Depth estimation failed. See the server log for details."
-            return prepared, image, rgb, message, None, "Click the processed photo.", None, "", None
+            return prepared, image, rgb, message, None, CLICK_PROMPT, (), (), "", [], "", None
 
-        cleared = [photo, click_image, preview, status, pixel, selected, target, result, exported_file]
-        process.click(process_upload, [upload, focal, hfov, use_exif], cleared)
+        target_outputs = [target_pixels, targets, result, table, map_preview, exported_file]
+        cleared = [photo, click_image, preview, status, pixel, selected, *target_outputs]
+        # Upload, selection and target updates share a queue so an earlier inference
+        # cannot overwrite a later upload, or two calculations race on target state.
+        queue = {"concurrency_id": "photo-workflow", "concurrency_limit": 1}
+        process.click(process_upload, [upload, focal, hfov, use_exif], cleared, **queue)
         upload.change(
-            lambda: (None, None, None, UPLOAD_PROMPT, None, "Click the processed photo.", None, "", None),
-            outputs=cleared,
+            lambda: (None, None, None, UPLOAD_PROMPT, None, CLICK_PROMPT, (), (), "", [], "", None),
+            outputs=cleared, **queue,
         )
-        click_image.select(on_pixel_select, outputs=[pixel, selected])
+        click_image.select(on_pixel_select, outputs=[pixel, selected], **queue)
+        clear_targets.click(lambda: ((), (), "", [], "", None), outputs=target_outputs, **queue)
 
         def calculate_target(
-            prepared, xy, latitude, longitude, az, focal_px, field_of_view, exif, pitch_deg, roll_deg, declination_deg
+            prepared, xy, saved_pixels, latitude, longitude, az, focal_px,
+            field_of_view, exif, pitch_deg, roll_deg, declination_deg,
         ):
             if prepared is None:
-                return None, "Process a photo first.", None
+                raise gr.Error("Process a photo first.")
             if xy is None:
-                return None, "Click the processed photo to select a point.", None
+                raise gr.Error("Click the processed photo to select a point.")
+            pixels = (*saved_pixels, xy) if xy not in saved_pixels else saved_pixels
             try:
                 chosen = choose_intrinsics(prepared, focal_px, field_of_view, exif)
-                point = locate(chosen, xy, latitude, longitude, az, pitch_deg=pitch_deg,
-                               roll_deg=roll_deg, declination_deg=declination_deg)
+                current = tuple(
+                    locate(chosen, position, latitude, longitude, az, f"Target {index}",
+                           pitch_deg=pitch_deg, roll_deg=roll_deg, declination_deg=declination_deg)
+                    for index, position in enumerate(pixels, start=1)
+                )
             except ValueError as exc:
-                return None, str(exc), None
+                raise gr.Error(str(exc)) from exc
+
+            rows = [
+                [point.label, f"({x}, {y})", f"{point.latitude:.7f}", f"{point.longitude:.7f}",
+                 f"{point.depth_m:.2f}", f"{point.distance_m:.2f}"]
+                for point, (x, y) in zip(current, pixels)
+            ]
+            point = current[pixels.index(xy)]
             maps = google_maps_link(point.latitude, point.longitude)
-            return point, (
-                f"**{point.latitude:.7f}, {point.longitude:.7f}** · Depth {point.depth_m:.2f} m · "
-                f"Horizontal distance {point.distance_m:.2f} m · True bearing {point.azimuth_deg:.1f}° "
-                f"(declination {point.declination_deg:+.1f}°)\n\n"
-                f"{intrinsics_status(chosen)}\n\n[Open in Google Maps]({maps})"
-            ), None
+            details = (
+                f"**{point.label}** · {point.latitude:.7f}, {point.longitude:.7f} · "
+                f"[Open in Google Maps]({maps})\n\n"
+                f"True camera bearing {point.azimuth_deg:.1f}° (declination {point.declination_deg:+.1f}°). "
+                f"{intrinsics_status(chosen)}"
+            )
+            return pixels, current, details, rows, render_map(current), None
 
-        calculate.click(calculate_target, [photo, pixel, lat, lon, azimuth, focal, hfov, use_exif, pitch, roll, declination],
-                        [target, result, exported_file])
+        calculate.click(
+            calculate_target, [photo, pixel, target_pixels, lat, lon, azimuth, focal, hfov, use_exif,
+                               pitch, roll, declination],
+            target_outputs, **queue,
+        )
 
-        def export(point, serialize, suffix):
-            if point is None:
+        def export(points, serialize, suffix):
+            if not points:
                 raise gr.Error("Calculate a target before exporting.")
-            return write_export(serialize([point]), suffix)
+            return write_export(serialize(list(points)), suffix, exported_file.GRADIO_CACHE)
 
-        geojson.click(lambda point: export(point, points_to_geojson, ".geojson"), target, exported_file)
-        csv.click(lambda point: export(point, points_to_csv, ".csv"), target, exported_file)
+        geojson.click(lambda points: export(points, points_to_geojson, ".geojson"), targets, exported_file, **queue)
+        csv.click(lambda points: export(points, points_to_csv, ".csv"), targets, exported_file, **queue)
+        kml.click(lambda points: export(points, points_to_kml, ".kml"), targets, exported_file, **queue)
     return demo
 
 
@@ -144,8 +179,7 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     build_demo(mock=args.mock).launch(
-        server_name=args.host, server_port=args.port, share=args.share,
-        show_api=False,
+        server_name=args.host, server_port=args.port, share=args.share, show_api=False,
     )
 
 

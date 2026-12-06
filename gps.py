@@ -8,6 +8,7 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+from xml.etree import ElementTree as ET
 
 from config import LAT_MAX, LAT_MIN, LON_MAX, LON_MIN, METRES_PER_DEGREE_LATITUDE
 from geometry import NEDOffset
@@ -45,7 +46,7 @@ def metres_per_degree_longitude(latitude_deg: float) -> float:
 
 
 @lru_cache(maxsize=1)
-def _wgs84_geod():
+def wgs84_geod():
     from pyproj import Geod
 
     return Geod(ellps="WGS84")
@@ -60,7 +61,7 @@ def ned_to_wgs84(
         if not distance:
             return origin_lat, origin_lon
         azimuth = math.degrees(math.atan2(offset.east, offset.north))
-        lon, lat, _ = _wgs84_geod().fwd(origin_lon, origin_lat, azimuth, distance)
+        lon, lat, _ = wgs84_geod().fwd(origin_lon, origin_lat, azimuth, distance)
         return lat, lon
     if method != "spherical":
         raise ValueError("Geodesy method must be 'geodesic' or 'spherical'.")
@@ -137,3 +138,19 @@ def points_to_csv(points: list[GeoPoint]) -> str:
             "depth_m": f"{p.depth_m:.3f}",
         })
     return buf.getvalue()
+
+
+def points_to_kml(points: list[GeoPoint]) -> str:
+    """Serialize target markers and metadata to OGC KML 2.2."""
+    kml = ET.Element("kml", xmlns="http://www.opengis.net/kml/2.2")
+    document = ET.SubElement(kml, "Document")
+    for point in points:
+        placemark = ET.SubElement(document, "Placemark")
+        ET.SubElement(placemark, "name").text = point.label
+        extended = ET.SubElement(placemark, "ExtendedData")
+        for key, value in point.properties().items():
+            entry = ET.SubElement(extended, "Data", name=key)
+            ET.SubElement(entry, "value").text = str(value)
+        position = ET.SubElement(placemark, "Point")
+        ET.SubElement(position, "coordinates").text = f"{point.longitude:.7f},{point.latitude:.7f}"
+    return ET.tostring(kml, encoding="unicode", xml_declaration=True)
