@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+import config
 from geometry import pixel_to_ned
 from gps import GeoPoint, ned_to_wgs84, validate_lat_lon
 from model import DepthResult, Estimator, Intrinsics
@@ -75,10 +76,26 @@ def locate(
     lon: float | None,
     azimuth: float | None,
     label: str = "Target 1",
+    *,
+    pitch_deg: float | None = None,
+    roll_deg: float | None = None,
+    declination_deg: float | None = None,
+    geodesy: str | None = None,
 ) -> GeoPoint:
     error = validate_lat_lon(lat, lon) or validate_azimuth(azimuth)
     if error:
         raise ValueError(error)
+    pitch_deg = 0.0 if pitch_deg is None else pitch_deg
+    roll_deg = 0.0 if roll_deg is None else roll_deg
+    declination_deg = 0.0 if declination_deg is None else declination_deg
+    if not -90 <= pitch_deg <= 90:
+        raise ValueError("Pitch must be between −90° and 90°.")
+    if not -180 <= roll_deg <= 180:
+        raise ValueError("Roll must be between −180° and 180°.")
+    if not -180 <= declination_deg <= 180:
+        raise ValueError("Declination must be between −180° and 180°.")
+    true_azimuth = (azimuth + declination_deg) % 360
+
     x, y = pixel
     width, height = result.size
     if not (0 <= x < width and 0 <= y < height):
@@ -89,11 +106,15 @@ def locate(
     if not math.isfinite(depth) or depth <= 0:
         raise ValueError("Depth is undefined at that pixel. Try a nearby surface.")
     k = result.intrinsics
-    offset = pixel_to_ned(x, y, depth, k.cx, k.cy, k.fx, math.radians(azimuth), focal_y_px=k.fy)
-    target_lat, target_lon = ned_to_wgs84(lat, lon, offset)
+    offset = pixel_to_ned(
+        x, y, depth, k.cx, k.cy, k.fx, math.radians(true_azimuth), focal_y_px=k.fy,
+        pitch_rad=math.radians(pitch_deg), roll_rad=math.radians(roll_deg),
+    )
+    target_lat, target_lon = ned_to_wgs84(lat, lon, offset, method=geodesy or config.GEODESY_METHOD)
     return GeoPoint(
         target_lat, target_lon, depth, label,
-        camera_lat=lat, camera_lon=lon, azimuth_deg=azimuth % 360,
+        camera_lat=lat, camera_lon=lon, azimuth_deg=true_azimuth, input_azimuth_deg=azimuth,
+        declination_deg=declination_deg, pitch_deg=pitch_deg, roll_deg=roll_deg,
         distance_m=math.hypot(offset.north, offset.east),
         range_m=math.hypot(offset.north, offset.east, offset.down),
         focal_source=result.intrinsics_source,

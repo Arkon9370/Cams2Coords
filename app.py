@@ -49,6 +49,10 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
                 lat = gr.Number(label="Camera latitude (°)", value=0)
                 lon = gr.Number(label="Camera longitude (°)", value=0)
                 azimuth = gr.Number(label="Camera azimuth clockwise from north (°)", value=0)
+        with gr.Accordion("Camera attitude and declination", open=False), gr.Row():
+            pitch = gr.Number(label="Pitch (°)", value=0, info="Positive tilts the lens up.")
+            roll = gr.Number(label="Roll (°)", value=0, info="Positive tilts camera right down.")
+            declination = gr.Number(label="Magnetic declination (°)", value=0, info="East positive. Use zero for true bearings.")
         with gr.Accordion("Advanced: override intrinsics", open=False):
             with gr.Row():
                 focal = gr.Number(label="Focal length (px)", info="Pixels in the original, upright photo.")
@@ -97,24 +101,28 @@ def build_demo(estimator: Estimator | None = None, *, mock: bool = False) -> gr.
         )
         click_image.select(on_pixel_select, outputs=[pixel, selected])
 
-        def calculate_target(prepared, xy, latitude, longitude, az, focal_px, field_of_view, exif):
+        def calculate_target(
+            prepared, xy, latitude, longitude, az, focal_px, field_of_view, exif, pitch_deg, roll_deg, declination_deg
+        ):
             if prepared is None:
                 return None, "Process a photo first.", None
             if xy is None:
                 return None, "Click the processed photo to select a point.", None
             try:
                 chosen = choose_intrinsics(prepared, focal_px, field_of_view, exif)
-                point = locate(chosen, xy, latitude, longitude, az)
+                point = locate(chosen, xy, latitude, longitude, az, pitch_deg=pitch_deg,
+                               roll_deg=roll_deg, declination_deg=declination_deg)
             except ValueError as exc:
                 return None, str(exc), None
             maps = google_maps_link(point.latitude, point.longitude)
             return point, (
                 f"**{point.latitude:.7f}, {point.longitude:.7f}** · Depth {point.depth_m:.2f} m · "
-                f"Horizontal distance {point.distance_m:.2f} m · Bearing {point.azimuth_deg:.1f}°\n\n"
+                f"Horizontal distance {point.distance_m:.2f} m · True bearing {point.azimuth_deg:.1f}° "
+                f"(declination {point.declination_deg:+.1f}°)\n\n"
                 f"{intrinsics_status(chosen)}\n\n[Open in Google Maps]({maps})"
             ), None
 
-        calculate.click(calculate_target, [photo, pixel, lat, lon, azimuth, focal, hfov, use_exif],
+        calculate.click(calculate_target, [photo, pixel, lat, lon, azimuth, focal, hfov, use_exif, pitch, roll, declination],
                         [target, result, exported_file])
 
         def export(point, serialize, suffix):

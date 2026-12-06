@@ -1,14 +1,4 @@
-"""
-geometry.py — pinhole-camera unprojection and camera-frame -> NED rotation.
-
-This is the geometric core of Cam2Coords, carried over unchanged (verified
-correct by hand-derivation) from the original notebook. See README.md,
-section "Mathematical Formulation", for the full derivation.
-
-Camera frame convention: X = right, Y = down, Z = forward (optical axis).
-World frame convention: NED (North, East, Down), level camera assumed
-(zero pitch, zero roll).
-"""
+"""Pinhole unprojection from camera right/down/forward to North-East-Down."""
 
 from __future__ import annotations
 
@@ -66,19 +56,35 @@ def pixel_to_camera_point(
     return CameraPoint(x=x_c, y=y_c, z=depth_m)
 
 
-def camera_point_to_ned(point: CameraPoint, azimuth_rad: float) -> NEDOffset:
+def camera_point_to_ned(
+    point: CameraPoint,
+    azimuth_rad: float,
+    *,
+    pitch_rad: float = 0.0,
+    roll_rad: float = 0.0,
+) -> NEDOffset:
     """
     Rotate a camera-frame point into the world NED frame given the camera's
     azimuth (true bearing, radians, clockwise from North).
 
-    Assumes a level camera (zero pitch/roll) — tilt is a known limitation,
-    see README limitations section.
+    Apply Rz(yaw) Ry(pitch) Rx(roll) to (forward, right, down).
+    Positive pitch raises the optical axis. Positive roll lowers camera right.
 
-    Camera axes expressed in NED:
+    Level camera axes expressed in NED:
         forward (Z_cam) -> ( cos(az),  sin(az), 0)
         right   (X_cam) -> (-sin(az),  cos(az), 0)
         down    (Y_cam) -> ( 0,        0,       1)
     """
+    if pitch_rad or roll_rad:
+        cos_r, sin_r = math.cos(roll_rad), math.sin(roll_rad)
+        right = point.x * cos_r - point.y * sin_r
+        down = point.x * sin_r + point.y * cos_r
+        cos_p, sin_p = math.cos(pitch_rad), math.sin(pitch_rad)
+        point = CameraPoint(
+            x=right,
+            y=down * cos_p - point.z * sin_p,
+            z=point.z * cos_p + down * sin_p,
+        )
     cos_a, sin_a = math.cos(azimuth_rad), math.sin(azimuth_rad)
 
     north = point.z * cos_a - point.x * sin_a
@@ -98,9 +104,11 @@ def pixel_to_ned(
     azimuth_rad: float,
     *,
     focal_y_px: float | None = None,
+    pitch_rad: float = 0.0,
+    roll_rad: float = 0.0,
 ) -> NEDOffset:
     """Convenience wrapper: pixel + depth -> NED offset in one call."""
     cam_point = pixel_to_camera_point(
         pixel_x, pixel_y, depth_m, principal_x, principal_y, focal_length_px, focal_y_px=focal_y_px
     )
-    return camera_point_to_ned(cam_point, azimuth_rad)
+    return camera_point_to_ned(cam_point, azimuth_rad, pitch_rad=pitch_rad, roll_rad=roll_rad)

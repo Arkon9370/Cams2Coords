@@ -1,11 +1,4 @@
-"""
-gps.py — NED offset -> WGS84 conversion, Google Maps links, and
-lightweight GIS export helpers (GeoJSON / CSV).
-
-Uses a spherical-Earth approximation (introduces <0.3% error within 10 km,
-per the original project's documented limitations). Good enough for a
-single-photo geolocation demo; not surveying-grade.
-"""
+"""Geodetic projection, distance, and GIS serialization."""
 
 from __future__ import annotations
 
@@ -14,6 +7,7 @@ import io
 import json
 import math
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 
 from config import LAT_MAX, LAT_MIN, LON_MAX, LON_MIN, METRES_PER_DEGREE_LATITUDE
 from geometry import NEDOffset
@@ -30,6 +24,10 @@ class GeoPoint:
     camera_lat: float | None = None
     camera_lon: float | None = None
     azimuth_deg: float | None = None
+    input_azimuth_deg: float | None = None
+    declination_deg: float | None = None
+    pitch_deg: float | None = None
+    roll_deg: float | None = None
     distance_m: float | None = None
     range_m: float | None = None
     focal_source: str | None = None
@@ -46,26 +44,39 @@ def metres_per_degree_longitude(latitude_deg: float) -> float:
     return METRES_PER_DEGREE_LATITUDE * math.cos(math.radians(latitude_deg))
 
 
-def ned_to_wgs84(
-    origin_lat: float, origin_lon: float, offset: NEDOffset
-) -> tuple[float, float]:
-    """
-    Convert a NED offset (metres) relative to (origin_lat, origin_lon) into
-    absolute WGS84 decimal degrees.
+@lru_cache(maxsize=1)
+def _wgs84_geod():
+    from pyproj import Geod
 
-        dlat = north / 111_111
-        dlon = east  / (111_111 * cos(origin_lat))
-    """
+    return Geod(ellps="WGS84")
+
+
+def ned_to_wgs84(
+    origin_lat: float, origin_lon: float, offset: NEDOffset, *, method: str = "spherical"
+) -> tuple[float, float]:
+    """Project a horizontal NED offset on the ellipsoid or approximate it locally."""
+    if method == "geodesic":
+        distance = math.hypot(offset.north, offset.east)
+        if not distance:
+            return origin_lat, origin_lon
+        azimuth = math.degrees(math.atan2(offset.east, offset.north))
+        lon, lat, _ = _wgs84_geod().fwd(origin_lon, origin_lat, azimuth, distance)
+        return lat, lon
+    if method != "spherical":
+        raise ValueError("Geodesy method must be 'geodesic' or 'spherical'.")
     m_per_deg_lon = metres_per_degree_longitude(origin_lat)
     if abs(m_per_deg_lon) < 1e-6:
-        raise ValueError("Cannot convert longitude offset near the poles.")
-
+        raise ValueError("Use WGS84 geodesic mode near the poles.")
     lat = origin_lat + offset.north / METRES_PER_DEGREE_LATITUDE
+    if abs(lat) > 90:
+        raise ValueError("Use WGS84 geodesic mode for offsets crossing a pole.")
     lon = origin_lon + offset.east / m_per_deg_lon
+    if abs(lon) > 180:
+        lon = (lon + 180) % 360 - 180
     return lat, lon
 
 
-def validate_lat_lon(lat: float, lon: float) -> str | None:
+def validate_lat_lon(lat: float | None, lon: float | None) -> str | None:
     """Return a human-readable error string, or None if valid."""
     if lat is None or not (LAT_MIN <= lat <= LAT_MAX):
         return f"Latitude must be between {LAT_MIN} and {LAT_MAX} (got {lat})."
@@ -89,7 +100,7 @@ def haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> 
         math.sin(dphi / 2) ** 2
         + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
     )
-    return 2 * r * math.asin(math.sqrt(a))
+    return 2 * r * math.asin(math.sqrt(min(1.0, a)))
 
 
 # ---------------------------------------------------------------------------

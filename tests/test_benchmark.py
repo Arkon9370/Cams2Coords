@@ -23,7 +23,7 @@ def test_plane_recovers_analytic_coordinates(tmp_path, azimuth, north, east, cam
     Image.new("RGB", (200, 100)).save(path)
     result = prepare_photo(path, FakeDepthEstimator(50)).depth
     camera_lon = 23
-    target = locate(result, (150, 75), camera_lat, camera_lon, azimuth)
+    target = locate(result, (150, 75), camera_lat, camera_lon, azimuth, geodesy="spherical")
     assert target.latitude == pytest.approx(camera_lat + north / 111_111, abs=1e-11)
     assert target.longitude == pytest.approx(
         camera_lon + east / (111_111 * math.cos(math.radians(camera_lat))), abs=1e-11,
@@ -44,6 +44,6 @@ def test_benchmark_template_and_one_synthetic_case(tmp_path):
     assert benchmark(cases, output, FakeDepthEstimator(), mock=True) == 0
     with output.with_suffix(".csv").open(newline="") as source:
         row = next(csv.DictReader(source))
-    assert float(row["horizontal_error_m"]) < 1e-8
+    assert float(row["horizontal_error_m"]) < 0.2
     assert float(row["depth_error_m"]) == 0
     assert "P90" in output.with_suffix(".md").read_text()
