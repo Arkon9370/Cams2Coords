@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from gps import haversine_distance_m
 from model import FakeDepthEstimator
 from pipeline import locate, prepare_photo
 from scripts.benchmark import benchmark
@@ -31,6 +32,20 @@ def test_plane_recovers_analytic_coordinates(tmp_path, azimuth, north, east, cam
     assert target.depth_m == 50
     assert target.range_m == pytest.approx(np.linalg.norm([north, east, 6.25]))
 
+    # Analytic first-order displacements using the meridional and prime
+    # vertical radii of curvature of the WGS84 reference ellipsoid.
+    phi = math.radians(camera_lat)
+    eccentricity_squared = 6.6943799901413165e-3
+    curvature = 1 - eccentricity_squared * math.sin(phi) ** 2
+    meridional_radius = 6_378_137 * (1 - eccentricity_squared) / curvature ** 1.5
+    transverse_radius = 6_378_137 / math.sqrt(curvature)
+    expected = (
+        camera_lat + math.degrees(north / meridional_radius),
+        camera_lon + math.degrees(east / (transverse_radius * math.cos(phi))),
+    )
+    geodesic = locate(result, (150, 75), camera_lat, camera_lon, azimuth, geodesy="geodesic")
+    assert haversine_distance_m(geodesic.latitude, geodesic.longitude, *expected) < 0.003
+
 
 def test_benchmark_template_and_one_synthetic_case(tmp_path):
     header = Path("examples/benchmark_template.csv").read_text().splitlines()[0]
@@ -47,3 +62,11 @@ def test_benchmark_template_and_one_synthetic_case(tmp_path):
     assert float(row["horizontal_error_m"]) < 0.2
     assert float(row["depth_error_m"]) == 0
     assert "P90" in output.with_suffix(".md").read_text()
+
+
+def test_benchmark_will_not_overwrite_its_reference_data(tmp_path):
+    cases = tmp_path / "cases.csv"
+    cases.write_text("reference data")
+    with pytest.raises(ValueError, match="different from the input"):
+        benchmark(cases, cases, FakeDepthEstimator(), mock=True)
+    assert cases.read_text() == "reference data"

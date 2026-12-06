@@ -65,6 +65,10 @@ def evaluate(row: dict, directory: Path, estimator: Estimator) -> dict:
 
 
 def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = False) -> int:
+    csv_output = output.with_suffix(".csv")
+    summary_output = output.with_suffix(".md")
+    if cases.resolve() in (csv_output.resolve(), summary_output.resolve()):
+        raise ValueError("Choose an output path different from the input CSV.")
     with cases.open(encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(line for line in source if line.strip() and not line.lstrip().startswith("#"))
         missing = set(REQUIRED) - set(reader.fieldnames or ())
@@ -84,7 +88,7 @@ def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = F
         results.append(record)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    with output.with_suffix(".csv").open("w", encoding="utf-8", newline="") as destination:
+    with csv_output.open("w", encoding="utf-8", newline="") as destination:
         writer = csv.DictWriter(destination, fieldnames=OUTPUT_FIELDS)
         writer.writeheader()
         writer.writerows(results)
@@ -105,7 +109,7 @@ def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = F
                     f"| {metric} | {len(values)} | {np.mean(values):.3f} | "
                     f"{np.median(values):.3f} | {np.percentile(values, 90):.3f} |"
                 )
-    output.with_suffix(".md").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    summary_output.write_text("\n".join(summary) + "\n", encoding="utf-8")
     return failed
 
 
