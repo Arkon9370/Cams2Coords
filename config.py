@@ -3,7 +3,9 @@
 MODELS = {"da3nested-giant-large-1.1": "depth-anything/DA3NESTED-GIANT-LARGE-1.1"}
 DEFAULT_MODEL = "da3nested-giant-large-1.1"
 MODEL_REVISION = "b2359bdf726fb44ef62acca04d629dcf158053e7"
+DA3_DEVICES = ("auto", "cpu", "cuda")
 DA3_PROCESS_RESOLUTION = 504
+DA3_WEIGHT_BYTES = 6_759_382_076  # FP32 tensors in MODEL_REVISION, before runtime overhead.
 
 MAX_IMAGE_DIMENSION = 2048
 MIN_IMAGE_DIMENSION = 32

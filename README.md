@@ -24,12 +24,21 @@ For real inference, install matched PyTorch and torchvision wheels for your mach
 python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -r requirements-model.txt
 python -m pip install --no-deps -r requirements-da3.txt
-python app.py
 ```
 
 The DA3 requirements install the audited source revision and include the API’s runtime dependencies. The model downloads on the first **Process Image** request. Its FP32 checkpoint is approximately 6.30 GiB before runtime overhead. CUDA uses FP16 autocast and CPU uses FP32. See [model notes](docs/model_notes.md) for the verified API contract and hardware checks.
 
-Use `--host` and `--port` to change the bind address and port, or set `CAM2COORDS_HOST` and `CAM2COORDS_PORT`. Use `--share` to request a temporary public Gradio URL. Lower `CAM2COORDS_DA3_RESOLUTION` to reduce activation memory, for example from 504 to 336.
+| Local setup | Command |
+| --- | --- |
+| Try the full UI without the checkpoint | `python app.py --mock` |
+| Use CUDA when available, otherwise use CPU | `python app.py --device auto` |
+| Run on CPU with a smaller inference image | `python app.py --device cpu --resolution 336` |
+| Run on an NVIDIA GPU with CUDA-enabled PyTorch | `python app.py --device cuda` |
+| Use a downloaded copy of the same checkpoint | `python app.py --device cpu --checkpoint-dir /path/to/checkpoint` |
+
+A local checkpoint directory must contain `config.json` and `model.safetensors` from the model card. The app reports if the selected GPU is unavailable or has insufficient VRAM for the weights. CPU inference still needs enough system RAM. The default resolution is 504 pixels on the longest side. Lowering it reduces activation memory and may reduce depth detail.
+
+Flags take precedence over `CAM2COORDS_DEVICE` (default `auto`) and `CAM2COORDS_DA3_RESOLUTION` (default `504`). Use `--host` and `--port` or set `CAM2COORDS_HOST` and `CAM2COORDS_PORT` to change the local server address. Use `--share` to request a temporary public Gradio URL.
 
 ## Deployment
 

@@ -73,17 +73,46 @@ class DepthEstimator:
         checkpoint_dir: Path | None = None,
     ):
         self.model_id = config.MODELS[model_key]
-        self.device = device
+        self.device = str(device) if device is not None else os.getenv("CAM2COORDS_DEVICE", "auto")
+        if self.device not in config.DA3_DEVICES and not self.device.startswith("cuda:"):
+            raise ValueError("DA3 device must be auto, cpu, or cuda.")
         if process_resolution is None:
             process_resolution = int(os.getenv("CAM2COORDS_DA3_RESOLUTION", str(config.DA3_PROCESS_RESOLUTION)))
         self.process_resolution = process_resolution
         if self.process_resolution < 56 or self.process_resolution % 14:
             raise ValueError("DA3 resolution must be a multiple of 14 and at least 56 pixels.")
-        self.checkpoint_dir = checkpoint_dir
+        self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir is not None else None
+        if self.checkpoint_dir is not None and not all(
+            (self.checkpoint_dir / filename).is_file() for filename in ("config.json", "model.safetensors")
+        ):
+            raise ValueError("Checkpoint directory must contain config.json and model.safetensors.")
         self._model = None
         self._lock = Lock()
 
+    def _resolve_device(self, torch):
+        device = self.device
+        if device == "cpu":
+            return device
+        if not torch.cuda.is_available():
+            if device == "auto":
+                return "cpu"
+            raise ModelError(
+                "CUDA is unavailable. Check the NVIDIA driver and CUDA-enabled PyTorch installation, "
+                "or restart with --device cpu or --mock."
+            )
+        device = "cuda" if device == "auto" else device
+        gpu = torch.device(device)
+        if gpu.index is not None and gpu.index >= torch.cuda.device_count():
+            raise ModelError(f"CUDA device {gpu.index} is unavailable. Select an installed CUDA device.")
+        if torch.cuda.get_device_properties(gpu).total_memory < config.DA3_WEIGHT_BYTES:
+            raise ModelError(
+                "This GPU has less than the 6.30 GiB required by the checkpoint weights alone. "
+                "Use a larger GPU, --device cpu with enough system RAM, or --mock."
+            )
+        return device
+
     def _load(self, torch):
+        device = self._resolve_device(torch)
         try:
             from depth_anything_3.api import DepthAnything3
         except ImportError as exc:
@@ -101,7 +130,6 @@ class DepthEstimator:
                 ):
                     return self.model(image, *args, **kwargs)
 
-        device = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
         try:
             source = str(self.checkpoint_dir) if self.checkpoint_dir else self.model_id
             model = InferenceModel.from_pretrained(source, revision=config.MODEL_REVISION)
@@ -143,7 +171,7 @@ class DepthEstimator:
             except torch.OutOfMemoryError as exc:
                 raise ModelError(
                     "DA3 ran out of memory. Close other GPU workloads or restart with a lower "
-                    "CAM2COORDS_DA3_RESOLUTION (for example 336). If loading fails, use a device with more memory."
+                    "--resolution (for example 336). If loading fails, use a device with more memory."
                 ) from exc
             except AssertionError as exc:
                 if str(exc) == "Insufficient non-sky pixels for alignment":

@@ -6,11 +6,13 @@ import argparse
 import logging
 import math
 import os
+from pathlib import Path
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
 import gradio as gr
 
+import config
 from exports import write_export
 from gps import google_maps_link, points_to_csv, points_to_geojson, points_to_kml
 from map_preview import render_map
@@ -198,11 +200,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mock", action="store_true", help="Use synthetic depth without downloading a model.")
     parser.add_argument("--share", action="store_true", help="Create a temporary public Gradio link.")
+    parser.add_argument("--device", choices=config.DA3_DEVICES, help="DA3 compute device (default: auto).")
+    parser.add_argument("--resolution", type=int, help="DA3 longest-side resolution (default: 504 pixels).")
+    parser.add_argument("--checkpoint-dir", type=Path, help="Load the DA3 checkpoint from this local directory.")
     parser.add_argument("--host", default=os.getenv("CAM2COORDS_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("CAM2COORDS_PORT", "7860")))
     args = parser.parse_args()
+    try:
+        estimator = None if args.mock else DepthEstimator(
+            device=args.device, process_resolution=args.resolution, checkpoint_dir=args.checkpoint_dir,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     logging.basicConfig(level=logging.INFO)
-    build_demo(mock=args.mock).launch(
+    build_demo(estimator, mock=args.mock).launch(
         server_name=args.host, server_port=args.port, share=args.share, show_api=False,
     )
 
