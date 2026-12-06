@@ -41,6 +41,8 @@ def pixel_to_camera_point(
     principal_x: float,
     principal_y: float,
     focal_length_px: float,
+    *,
+    focal_y_px: float | None = None,
 ) -> CameraPoint:
     """
     Unproject a pixel + its metric depth into a 3-D point in the camera frame
@@ -50,14 +52,17 @@ def pixel_to_camera_point(
         X_c = (x - cx) * Z_c / f
         Y_c = (y - cy) * Z_c / f
 
-    Assumes square pixels and a single focal length shared by both axes
-    (fx == fy == focal_length_px), and zero lens distortion.
+    Vertical focal length defaults to the horizontal focal length.
     """
     if focal_length_px <= 0:
         raise ValueError(f"focal_length_px must be positive, got {focal_length_px}")
 
+    fy = focal_length_px if focal_y_px is None else focal_y_px
+    if fy <= 0:
+        raise ValueError("Vertical focal length must be positive.")
+
     x_c = (pixel_x - principal_x) * depth_m / focal_length_px
-    y_c = (pixel_y - principal_y) * depth_m / focal_length_px
+    y_c = (pixel_y - principal_y) * depth_m / fy
     return CameraPoint(x=x_c, y=y_c, z=depth_m)
 
 
@@ -91,9 +96,11 @@ def pixel_to_ned(
     principal_y: float,
     focal_length_px: float,
     azimuth_rad: float,
+    *,
+    focal_y_px: float | None = None,
 ) -> NEDOffset:
     """Convenience wrapper: pixel + depth -> NED offset in one call."""
     cam_point = pixel_to_camera_point(
-        pixel_x, pixel_y, depth_m, principal_x, principal_y, focal_length_px
+        pixel_x, pixel_y, depth_m, principal_x, principal_y, focal_length_px, focal_y_px=focal_y_px
     )
     return camera_point_to_ned(cam_point, azimuth_rad)

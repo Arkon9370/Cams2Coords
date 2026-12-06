@@ -1,97 +1,161 @@
-"""
-model.py — Depth Anything V3 loading and metric depth inference.
-
-Keeps the raw float32 metric depth map throughout (never normalized to
-uint8) — this was a documented bug in the original notebook that has been
-fixed and is preserved here.
-"""
+"""Official DA3 inference and a deterministic offline estimator."""
 
 from __future__ import annotations
 
-import logging
-import math
+import os
 from dataclasses import dataclass
-from typing import Optional
+from pathlib import Path
+from threading import Lock
+from typing import Protocol
 
 import numpy as np
-import torch
-from PIL import Image
 
 import config
 
-log = logging.getLogger("cam2coords.model")
+
+@dataclass(frozen=True)
+class Intrinsics:
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+
+    def scaled(self, source: tuple[int, int], target: tuple[int, int]) -> Intrinsics:
+        sx, sy = target[0] / source[0], target[1] / source[1]
+        return Intrinsics(self.fx * sx, self.fy * sy, self.cx * sx, self.cy * sy)
 
 
-@dataclass
+@dataclass(frozen=True)
 class DepthResult:
-    """Output of a depth-model inference pass."""
+    depth_metres: np.ndarray
+    image: np.ndarray
+    sky_mask: np.ndarray
+    intrinsics: Intrinsics
+    intrinsics_source: str
 
-    depth_metres: np.ndarray  # float32, shape (H, W), metric depth in metres
-    focal_length_px: float
-    image_width: int
-    image_height: int
+    @property
+    def size(self) -> tuple[int, int]:
+        height, width = self.depth_metres.shape
+        return width, height
+
+
+class Estimator(Protocol):
+    def infer(self, image_np: np.ndarray) -> DepthResult: ...
+
+
+class ModelError(RuntimeError):
+    """An actionable inference failure."""
+
+
+def _adapt_prediction(prediction, branch_sky: np.ndarray | None) -> DepthResult:
+    if prediction.is_metric != 1:
+        raise ModelError("DA3 did not return metric depth. Check the installed checkpoint and package.")
+    depth = np.asarray(prediction.depth[0], dtype=np.float32)
+    image = prediction.processed_images[0]
+    sky = branch_sky if branch_sky is not None else (
+        prediction.sky[0] if prediction.sky is not None else None
+    )
+    if sky is None or sky.shape != depth.shape or image.shape[:2] != depth.shape:
+        raise ModelError("DA3 did not return aligned image, depth and sky data. Check the pinned DA3 installation.")
+    if prediction.intrinsics is None:
+        raise ModelError("DA3 did not return predicted intrinsics. Check the installed checkpoint and package.")
+    k = prediction.intrinsics[0]
+    intrinsics = Intrinsics(float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2]))
+    return DepthResult(depth, image, sky.astype(bool, copy=False), intrinsics, "DA3 prediction")
 
 
 class DepthEstimator:
-    """
-    Thin wrapper around a HuggingFace `AutoModelForDepthEstimation` checkpoint.
-
-    Loaded once and reused across requests — do not re-instantiate per call,
-    model loading is the most expensive part of the pipeline.
-    """
-
-    def __init__(self, model_name: str = config.MODEL_NAME, device: Optional[torch.device] = None):
-        self.model_name = model_name
-        self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.dtype = torch.float16 if self.device.type == "cuda" else torch.float32
-
-        log.info("Loading depth model '%s' on %s ...", self.model_name, self.device)
-        from transformers import AutoImageProcessor, AutoModelForDepthEstimation
-
-        self.processor = AutoImageProcessor.from_pretrained(self.model_name)
-        self.model = (
-            AutoModelForDepthEstimation.from_pretrained(self.model_name, torch_dtype=self.dtype)
-            .to(self.device)
-            .eval()
+    def __init__(
+        self,
+        model_key: str = config.DEFAULT_MODEL,
+        device: str | None = None,
+        process_resolution: int | None = None,
+        checkpoint_dir: Path | None = None,
+    ):
+        self.model_id = config.MODELS[model_key]
+        self.device = device
+        self.process_resolution = process_resolution or int(
+            os.getenv("CAM2COORDS_DA3_RESOLUTION", str(config.DA3_PROCESS_RESOLUTION))
         )
-        log.info("Depth model loaded successfully.")
+        if self.process_resolution < 56 or self.process_resolution % 14:
+            raise ValueError("DA3 resolution must be a multiple of 14 and at least 56 pixels.")
+        self.checkpoint_dir = checkpoint_dir
+        self._model = None
+        self._lock = Lock()
 
-    @torch.inference_mode()
+    def _load(self, torch):
+        try:
+            from depth_anything_3.api import DepthAnything3
+        except ImportError as exc:
+            raise ModelError("DA3 is unavailable. Install the inference dependencies from the README.") from exc
+
+        class InferenceModel(DepthAnything3):
+            @torch.inference_mode()
+            def forward(self, image, *args, **kwargs):
+                # Upstream also enables autocast on CPU. Keep CPU and the DA3 heads
+                # in FP32, and use FP16 autocast for CUDA backbone operations.
+                with torch.autocast(
+                    device_type=image.device.type,
+                    enabled=image.device.type == "cuda",
+                    dtype=torch.float16,
+                ):
+                    return self.model(image, *args, **kwargs)
+
+        device = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        try:
+            source = str(self.checkpoint_dir) if self.checkpoint_dir else self.model_id
+            model = InferenceModel.from_pretrained(source, revision=config.MODEL_REVISION)
+            return model.to(device=device, dtype=torch.float32).eval()
+        except torch.OutOfMemoryError:
+            raise
+        except Exception as exc:
+            raise ModelError("Could not load the DA3 checkpoint. Check your network, disk space and installation.") from exc
+
     def infer(self, image_np: np.ndarray) -> DepthResult:
-        """
-        Run inference on a uint8 RGB image (H, W, 3) and return metric depth.
+        try:
+            import torch
+        except ImportError as exc:
+            raise ModelError("PyTorch is unavailable. Install the inference dependencies from the README.") from exc
 
-        Raises ValueError if the model output contains no usable depth.
-        """
-        if image_np is None or image_np.ndim != 3 or image_np.shape[2] != 3:
-            raise ValueError("Expected a uint8 RGB image array of shape (H, W, 3).")
+        with self._lock:
+            try:
+                if self._model is None:
+                    self._model = self._load(torch)
+                branch_sky = None
 
-        h, w = image_np.shape[:2]
-        pil_image = Image.fromarray(image_np)
+                def capture_sky(_module, _inputs, output):
+                    nonlocal branch_sky
+                    branch_sky = (output.sky[0, 0] >= 0.3).cpu().numpy()
 
-        inputs = self.processor(images=pil_image, return_tensors="pt").to(
-            self.device, dtype=self.dtype
-        )
-        outputs = self.model(**inputs)
+                hook = self._model.model.da3_metric.register_forward_hook(capture_sky)
+                try:
+                    prediction = self._model.inference(
+                        [image_np], process_res=self.process_resolution, process_res_method="upper_bound_resize"
+                    )
+                finally:
+                    hook.remove()
+                return _adapt_prediction(prediction, branch_sky)
+            except torch.OutOfMemoryError as exc:
+                raise ModelError(
+                    "DA3 ran out of memory. Close other GPU workloads or restart with a lower "
+                    "CAM2COORDS_DA3_RESOLUTION (for example 336). If loading fails, use a device with more memory."
+                ) from exc
+            except AssertionError as exc:
+                if str(exc) == "Insufficient non-sky pixels for alignment":
+                    raise ModelError("DA3 found too little non-sky content. Try a photo with more visible ground.") from exc
+                raise
 
-        post = self.processor.post_process_depth_estimation(outputs, target_sizes=[(h, w)])[0]
 
-        depth_metres = post["predicted_depth"].float().cpu().numpy()
-        if not np.isfinite(depth_metres).any():
-            raise ValueError("Depth model returned no finite depth values.")
+class FakeDepthEstimator:
+    """A plane with an optional x/y ramp in metres per pixel."""
 
-        # focal_length is reported as a fraction of image width; convert to px.
-        focal_length_norm = float(post.get("focal_length", w / (2 * math.pi)))
-        focal_length_px = focal_length_norm * w
+    def __init__(self, depth_m: float = 30.0, ramp: tuple[float, float] = (0.0, 0.0)):
+        self.depth_m = depth_m
+        self.ramp = ramp
 
-        log.info(
-            "Depth map: min=%.2f m max=%.2f m focal_length=%.1f px",
-            np.nanmin(depth_metres), np.nanmax(depth_metres), focal_length_px,
-        )
-
-        return DepthResult(
-            depth_metres=depth_metres,
-            focal_length_px=focal_length_px,
-            image_width=w,
-            image_height=h,
-        )
+    def infer(self, image_np: np.ndarray) -> DepthResult:
+        height, width = image_np.shape[:2]
+        x, y = np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32)
+        depth = self.depth_m + self.ramp[0] * x[None, :] + self.ramp[1] * y[:, None]
+        intrinsics = Intrinsics(float(width), float(width), width / 2, height / 2)
+        return DepthResult(depth, image_np, np.zeros_like(depth, dtype=bool), intrinsics, "Synthetic camera")

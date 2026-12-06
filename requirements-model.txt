@@ -1,0 +1,17 @@
+# Install a matching torch and torchvision first. See README for CPU and CUDA.
+-r requirements.txt
+addict==2.4.0
+e3nn==0.5.8
+einops==0.8.1
+evo==1.34.0
+huggingface-hub==0.35.3
+imageio==2.37.0
+# Pinned DA3 imports moviepy.editor, which is available in MoviePy 1.x.
+moviepy==1.0.3
+omegaconf==2.3.0
+opencv-python-headless==4.11.0.86
+plyfile==1.1.2
+pycolmap==3.12.6
+safetensors==0.6.2
+scipy==1.15.3
+trimesh==4.8.3

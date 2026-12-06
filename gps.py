@@ -13,8 +13,7 @@ import csv
 import io
 import json
 import math
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import asdict, dataclass
 
 from config import LAT_MAX, LAT_MIN, LON_MAX, LON_MIN, METRES_PER_DEGREE_LATITUDE
 from geometry import NEDOffset
@@ -28,6 +27,18 @@ class GeoPoint:
     longitude: float
     depth_m: float
     label: str = "point"
+    camera_lat: float | None = None
+    camera_lon: float | None = None
+    azimuth_deg: float | None = None
+    distance_m: float | None = None
+    range_m: float | None = None
+    focal_source: str | None = None
+    timestamp: str | None = None
+
+    def properties(self) -> dict:
+        props = asdict(self)
+        del props["latitude"], props["longitude"]
+        return {key: value for key, value in props.items() if value is not None}
 
 
 def metres_per_degree_longitude(latitude_deg: float) -> float:
@@ -54,11 +65,11 @@ def ned_to_wgs84(
     return lat, lon
 
 
-def validate_lat_lon(lat: float, lon: float) -> Optional[str]:
+def validate_lat_lon(lat: float, lon: float) -> str | None:
     """Return a human-readable error string, or None if valid."""
-    if not (LAT_MIN <= lat <= LAT_MAX):
+    if lat is None or not (LAT_MIN <= lat <= LAT_MAX):
         return f"Latitude must be between {LAT_MIN} and {LAT_MAX} (got {lat})."
-    if not (LON_MIN <= lon <= LON_MAX):
+    if lon is None or not (LON_MIN <= lon <= LON_MAX):
         return f"Longitude must be between {LON_MIN} and {LON_MAX} (got {lon})."
     return None
 
@@ -94,19 +105,24 @@ def points_to_geojson(points: list[GeoPoint]) -> str:
                 "type": "Point",
                 "coordinates": [p.longitude, p.latitude],
             },
-            "properties": {"label": p.label, "depth_m": p.depth_m},
+            "properties": p.properties(),
         }
         for p in points
     ]
     fc = {"type": "FeatureCollection", "features": features}
-    return json.dumps(fc, indent=2)
+    return json.dumps(fc, indent=2, allow_nan=False)
 
 
 def points_to_csv(points: list[GeoPoint]) -> str:
     """Serialize a list of GeoPoint into CSV text."""
     buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(["label", "latitude", "longitude", "depth_m"])
+    columns = ["label", "latitude", "longitude", "depth_m"]
+    metadata = dict.fromkeys(key for point in points for key in point.properties() if key not in columns)
+    writer = csv.DictWriter(buf, fieldnames=[*columns, *metadata])
+    writer.writeheader()
     for p in points:
-        writer.writerow([p.label, f"{p.latitude:.7f}", f"{p.longitude:.7f}", f"{p.depth_m:.3f}"])
+        writer.writerow({
+            **p.properties(), "latitude": f"{p.latitude:.7f}", "longitude": f"{p.longitude:.7f}",
+            "depth_m": f"{p.depth_m:.3f}",
+        })
     return buf.getvalue()

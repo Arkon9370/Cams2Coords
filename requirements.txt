@@ -1,11 +1,4 @@
-torch>=2.1
-torchvision>=0.16
-transformers>=4.46
-accelerate
-timm
-gradio>=4.0
-matplotlib
-numpy
-pillow
-requests
-pytest
+gradio==5.49.1
+numpy==1.26.4
+pillow==11.3.0
+matplotlib==3.10.7
