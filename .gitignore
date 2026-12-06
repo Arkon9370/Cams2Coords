@@ -21,3 +21,11 @@ hf_token.txt
 
 # Large local model caches
 .cache/
+
+# Additional generated artifacts
+.ruff_cache/
+*.kml
+*.safetensors
+*.pt
+*.pth
+benchmark_results.md
