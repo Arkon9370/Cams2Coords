@@ -1,0 +1,1 @@
+The pipeline diagram is maintained in [the root README](../README.md#pipeline). See [demo capture](../docs/capture_demo.md) for live screenshots and recording. Leaflet 1.9.4 is bundled from its official distribution for the offline map. The [Leaflet license](leaflet/LICENSE) covers those files.

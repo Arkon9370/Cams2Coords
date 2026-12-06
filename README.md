@@ -1,209 +1,123 @@
 # Cam2Coords
 
-**AI-powered GPS coordinate estimation from a single image.**
+[![CI](https://github.com/Arkon9370/Cams2Coords/actions/workflows/ci.yml/badge.svg)](https://github.com/Arkon9370/Cams2Coords/actions/workflows/ci.yml)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Arkon9370/Cams2Coords/blob/main/notebook/cam2coords_colab.ipynb)
 
-**Status**: **Active Development**
-- core image-to-world projection pipeline implemented.
-- accuracy benchmarking and persistent deployment ongoing.
+Estimate the latitude and longitude of objects in a single photo. Supply the camera’s GPS position and compass bearing, then click the objects to locate. Depth Anything 3 estimates metric depth and camera intrinsics. Cam2Coords uses those estimates to project each clicked pixel onto WGS84.
 
-## Overview
+## Run locally
 
-Upload a photo, provide the camera's GPS position and compass bearing, click on any object in the frame and Cam2Coords estimates that object's real-world latitude/longitude using metric monocular depth estimation and camera geometry.
-
----
-## Problem Statement
-
-Most "image 2 location" tools online do the opposite of what this project does — they try to guess where a photo was taken (geolocation of the camera) using visual landmarks. Cam2Coords instead solves the inverse and arguably more useful problem for fieldwork: the camera's position is already known (it's in your pocket), and what's missing is the position of what you're looking at.
-
-But estimating where an object is, in absolute GPS terms, from a single 2-D photograph is an ill-posed problem: a picture alone has no depth. Cam2Coords resolves this by combining a modern metric monocular depth model with known camera geometry (position + heading) to recover the 3-D location of any pixel in the frame, then projects that 3-D offset onto the WGS84 coordinate system.
-
-This project was built to demonstrate an end-to-end applied computer vision pipeline of a full chain of depth estimation, camera geometry, coordinate frame rotation, and geodetic conversion, wired into an interactive tool. This has practical value in geospatial fieldwork, remote asset inspection, photogrammetry-adjacent workflows, and rapid on-site geotagging without needing LiDAR or a stereo rig.
-
----
-## Features
-
-- **Single-image GPS estimation** — no phone sensors or additional hardware required
-- **Metric monocular depth** via Depth Anything V3
-- **Click-to-select** target pixel — no manual pixel-coordinate typing
-- **Full pinhole-camera + NED + WGS84 pipeline** for geometrically accuracy
-- **Depth-map visualization** for sanity-checking model output
-- **Google Maps links** for both the selected point and the image centre
-- **GeoJSON and CSV export** for direct use in GIS tools (QGIS, ArcGIS, etc.)
-- **Bearing + distance** reported alongside the coordinate
-
----
-## System Architecture
-
-```
-                 CAM2COORDS
-       AI-Powered Image-to-GPS Geolocation
-
-                       │
-                       ▼
-             ┌─────────────────┐
-             │   GitHub Repo   │
-             │  source + docs  │
-             │  + tests        │
-             └────────┬────────┘
-                      │
-          ┌───────────┴───────────┐
-          ▼                       ▼
-┌───────────────────┐   ┌───────────────────┐
-│ Hugging Face      │   │ Google Colab      │
-│ Static Space      │   │                   │
-│ (project landing  │   │ GPU inference +   │
-│  page — no infer) │   │ Gradio demo       │
-└───────────────────┘   └───────────────────┘
-```
-
-The Hugging Face component is a **static landing page only** (HTML/CSS/JS). Actual DA3 inference happens in Google Colab, where a free T4 GPU is available. This keeps the whole project on free-tier infrastructure.
-
----
-## How It Works
-
-```
-Camera image
-      │
-      ▼
-Depth Anything V3  ──►  metric depth map (float32, metres) + focal length (px)
-      │
-      ▼
-Pinhole unprojection
-  Z_c = depth[y, x]
-  X_c = (x − cx) · Z_c / f
-  Y_c = (y − cy) · Z_c / f
-      │
-      ▼
-Camera → NED rotation (azimuth θ, level camera assumed)
-  North = Z_c·cosθ − X_c·sinθ
-  East  = Z_c·sinθ + X_c·cosθ
-      │
-      ▼
-NED → WGS84
-  Δlat = North / 111111
-  Δlon = East  / (111111·cos(lat))
-      │
-      ▼
-GPS (lat, lon) → Google Maps link / GeoJSON / CSV
-```
----
-## Mathematical Formulation
-
-**1. Pinhole unprojection.** For a pixel `(x, y)` with metric depth `Z_c` along the
-optical axis, principal point `(cx, cy)`, and focal length `f` (pixels):
-
-```
-X_c = (x − cx) · Z_c / f      # right, camera frame
-Y_c = (y − cy) · Z_c / f      # down,  camera frame
-```
-
-This assumes a pinhole model with no lens distortion and `fx = fy = f`.
-
-**2. Camera → NED rotation.** For a *level* camera (zero pitch/roll) with azimuth
-`θ` (true bearing, clockwise from North):
-
-```
-forward (Z_c) → ( cosθ,  sinθ, 0)
-right   (X_c) → (−sinθ,  cosθ, 0)
-down    (Y_c) → ( 0,      0,   1)
-
-North = Z_c·cosθ − X_c·sinθ
-East  = Z_c·sinθ + X_c·cosθ
-Down  = Y_c
-```
-
-**3. NED → WGS84**, spherical-Earth approximation:
-
-```
-Δlat = North / 111111
-Δlon = East  / (111111 · cos(camera_lat))
-
-target_lat = camera_lat + Δlat
-target_lon = camera_lon + Δlon
-```
-
-This introduces <0.3% error within 10 km — acceptable for this application, but
-not survey-grade.
-
-All of the above is implemented in [`geometry.py`](geometry.py) and
-[`gps.py`](gps.py).
-
----
-## Usage — Google Colab (recommended)
-
-1. Open [`cam2coords_colab.ipynb`](cam2coords_colab.ipynb)
-2. Runtime → Change runtime type → **GPU (T4)**.
-3. Runtime → **Run all**.
-4. Open the Gradio link printed in the final cell's output.
-5. Upload a photo, enter camera latitude/longitude/azimuth, click **Process Image**, click a point on the image, click **Calculate GPS**.
-
-The `gradio.live` link is **temporary** — it only works while the Colab runtime stays connected (typically up to 72 hours), and is not a persistent deployment.
-
----
-## Usage — Local
+Use Python 3.10–3.12 in a virtual environment. Mock mode runs on CPU with deterministic synthetic depth and works offline after dependency installation.
 
 ```bash
-git clone YOUR_GITHUB_URL
-cd cam2coords
-pip install -r requirements.txt
+git clone https://github.com/Arkon9370/Cams2Coords
+cd Cams2Coords
+python -m pip install -r requirements.txt
+python app.py --mock
+```
+
+Open `http://127.0.0.1:7860` and upload either [synthetic example](examples/). Click **Process Image**, click anywhere on the processed photo and select **Calculate GPS & Add Target**. Repeat for additional points. The result table, map and downloads use the current set of points. **Clear targets** empties the set. Processing a new photo starts a new set.
+
+For real inference, install matched PyTorch and torchvision wheels for your machine before installing the pinned DA3 dependencies. The first command below uses the Linux/Windows CPU wheels. For NVIDIA CUDA 12.8, use the PyTorch `cu128` wheel index for the same versions. Check the [PyTorch installation guide](https://pytorch.org/get-started/previous-versions/) for other platforms.
+
+```bash
+python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements-model.txt
+python -m pip install --no-deps -r requirements-da3.txt
 python app.py
 ```
->Requires Python 3.10+. A CUDA GPU is strongly recommended but CPU inference works but is much slower.
->Opens a local Gradio server (and, with share=True as set by default, a temporary public link).
 
----
-## Hugging Face Static Space
+The DA3 requirements install the audited source revision and include the API’s runtime dependencies. The model downloads on the first **Process Image** request. Its FP32 checkpoint is approximately 6.30 GiB before runtime overhead. CUDA uses FP16 autocast and CPU uses FP32. See [model notes](docs/model_notes.md) for the verified API contract and hardware checks.
 
-The [`hf-static/`](hf-static/) directory contains a self-contained HTML/CSS/JS landing page, deployable as a **free Hugging Face Static Space** (no Gradio/Docker Space required — those tiers are paid). It links out to this GitHub repo and the Colab notebook; it does not run any model itself.
+Use `--host` and `--port` to change the bind address and port, or set `CAM2COORDS_HOST` and `CAM2COORDS_PORT`. Use `--share` to request a temporary public Gradio URL. Lower `CAM2COORDS_DA3_RESOLUTION` to reduce activation memory, for example from 504 to 336.
 
----
-## Example Workflow
+## Deployment
 
-1. Upload `examples/example1.jpg`.
-2. Enter the camera's GPS position (e.g. `28.6139, 77.2090`) and azimuth using mobile compass.
-3. Click **Process Image** — the depth map renders.
-4. Click a ground-level object in the image (avoid sky/reflective surfaces).
-5. Click **Calculate GPS** — get the target's lat/lon, depth, distance, and a Google Maps link.
+- **Colab demo.** Open the [notebook](https://colab.research.google.com/github/Arkon9370/Cams2Coords/blob/main/notebook/cam2coords_colab.ipynb), select a T4 runtime if available and run all cells. It installs the pinned DA3 source, reports the GPU, runs the tests and starts Gradio. The public link is temporary. GPU availability varies, T4 peak memory is pending measurement, and free managed runtimes can terminate workloads that primarily use an external web UI. [Colab FAQ](https://research.google.com/colaboratory/faq.html)
+- **Static Hugging Face Space.** Publish the contents of [hf-static/](hf-static/) to a Static Space. The site links to this repository and Colab and runs no inference. Static Spaces are free per Hugging Face’s documentation checked on 2026-12-06. CPU Basic lists no hourly charge, but creating a new Gradio or Docker Space requires a paid plan. [Spaces overview](https://huggingface.co/docs/hub/spaces-overview)
+- **Persistent self-hosting.** Build the CPU container with the commands below. For a Hugging Face Docker Space, push this repository to a Docker SDK Space and add a README front matter block containing `sdk: docker` and `app_port: 7860`. Select hardware with enough memory for the weights and inference. [Docker Spaces](https://huggingface.co/docs/hub/spaces-sdks-docker)
 
----
-## GIS Export
+```bash
+docker build -t cam2coords .
+docker run --rm -p 127.0.0.1:7860:7860 cam2coords --mock
+docker run --rm -p 127.0.0.1:7860:7860 \
+  -v cam2coords-models:/home/cam2coords/.cache/huggingface cam2coords
+```
 
-Results can be exported as GeoJSON (for QGIS, ArcGIS, geopandas, etc.) or CSV:
+## Pipeline
 
----
-## Limitations & Assumptions
+```mermaid
+flowchart LR
+    A[Photo and EXIF] --> B[DA3 Nested Giant Large 1.1]
+    B --> C[Processed RGB, metre depth, intrinsics, sky mask]
+    C --> D[Clicked pixel and pinhole unprojection]
+    D --> E[Camera to North-East-Down]
+    F[Camera GPS, heading and optional attitude] --> E
+    E --> G[WGS84 geodesic]
+    G --> H[Target table, map, GIS exports]
+```
+
+The photo is oriented from EXIF, converted to RGB, and resized. The clickable photo matches the depth grid exactly. The depth array remains float32 metres. Its colour preview labels the usable depth interval and masks sky and missing values.
+
+For depth `Z` at pixel `(x, y)`, the camera-frame point is `((x − cx)Z/fx, (y − cy)Z/fy, Z)`, in right/down/forward order. Automatic mode uses the DA3 focal lengths and principal point. The advanced overrides take precedence in this order.
+
+1. **Focal length** in pixels of the original upright photo.
+2. **Horizontal field of view** in degrees, with `f = (W/2) / tan(HFOV/2)`.
+3. **EXIF 35 mm equivalent** if enabled and present. This uses the full-frame diagonal for the field-of-view estimate.
+4. **DA3 prediction** with no camera calibration required.
+
+Overrides use the original image centre and scale horizontally and vertically into the inference frame. The UI reports the focal lengths and source and flags an implied horizontal FOV outside 20–140°.
+
+Angles use a clockwise heading from north, positive pitch up and positive roll camera-right down. Enter an east-positive magnetic declination if your compass reports magnetic north. With a level camera and true bearing `θ`, the original rotation gives `N = Z cos θ − X sin θ`, `E = Z sin θ + X cos θ`, and `D = Y`. With tilt, the camera-to-NED rotation is `Rz(yaw) Ry(pitch) Rx(roll)` on the forward/right/down axes.
+
+WGS84 uses the geodesic direct problem with horizontal distance `hypot(N, E)` and bearing `atan2(E, N)`. Set `GEODESY_METHOD = "spherical"` in [config.py](config.py) for the legacy fast path, which uses 111,111 m per degree latitude and a cosine correction for longitude. It agrees within 6 m in tests at 999 m, across eight directions and latitudes from −80° to 80°. Use WGS84 near the poles or when projecting longer distances.
+
+## Map and GIS export
+
+The north-up local map supports zoom and pan and shows the camera, its true heading and all estimated targets. It uses bundled Leaflet with a local metre grid and no external map tiles. The most recently selected target also has a Google Maps link.
+
+- **GeoJSON** exports a WGS84 FeatureCollection with longitude/latitude coordinate order.
+- **CSV** exports one row per target, including its coordinates and depth.
+- **KML** exports placemarks for Google Earth and compatible GIS tools.
+
+All three formats include camera position, input azimuth, true bearing, declination, pitch, roll, optical-axis depth, horizontal distance, slant range, focal source and a UTC timestamp for each estimate.
+
+## Evaluation
+
+See [benchmark collection and CSV format](docs/benchmark.md). The evaluator reports per-case horizontal error, optional range and optical-axis depth errors, and mean, median and p90 across cases.
+
+```bash
+python scripts/benchmark.py examples/benchmark_template.csv --output benchmark_results
+```
+
+| Dataset | Horizontal mean / median / p90 |
+| --- | --- |
+| Reference photographs | Pending. Run `scripts/benchmark.py` on real data. |
+
+Automated checks use a known-depth plane and cover cardinal headings, off-centre pixels, high latitudes, EXIF handling, intrinsics scaling and GIS exports. The Chromium smoke test exercises real Gradio click events and downloads with external browser requests blocked.
+
+```bash
+python -m pip install -r requirements-dev.txt
+pytest -q
+ruff check
+python -m pip install playwright==1.55.0
+python -m playwright install chromium
+python scripts/smoke_browser.py
+```
+
+## Limitations
 
 | Factor | Effect on accuracy |
-|---|---|
-| **Camera tilt (pitch/roll)** | The model assumes a level camera; any tilt shifts the result |
-| **Lens distortion** | A perfect pinhole model is assumed; wide-angle/fisheye lenses add error |
-| **Spherical Earth** | WGS84 conversion uses a sphere; <0.3% error within 10 km |
-| **Depth accuracy** | DA3 metric depth has typical scene-level error of ±10–30%, worse on reflective/textureless surfaces |
-| **Azimuth accuracy** | Error scales linearly with range — 1° azimuth error at 100 m ≈ 1.7 m lateral error |
-| **Uncertainty calibration** | Not explicitly calibrated — no numeric confidence score is reported, to avoid implying false precision |
+| --- | --- |
+| Monocular depth and intrinsics | Accuracy varies by scene. Textureless, transparent and reflective regions can give poor depth or focal estimates. Real-world error is unmeasured in this repository. |
+| Sky | Classification can miss sky or mark valid surfaces as sky. A pixel classified as sky is rejected. |
+| Camera pose and lens | Pitch and roll default to zero. Enter measured values for a tilted camera. The pinhole model assumes negligible lens distortion. |
+| Camera position and bearing | An error in the camera coordinates shifts the estimate. At 100 m, a 1° heading error gives about 1.7 m of sideways error. |
+| Horizontal projection | WGS84 output is two-dimensional. It uses the horizontal displacement and does not estimate terrain elevation. |
+| Uncertainty | Outputs are point estimates without calibrated confidence intervals. Use independent measurements for survey work. |
 
-Cam2Coords does **not** produce centimeter-accurate GPS. Treat outputs as estimates, most reliable for ground-level objects photographed from a level, stable camera position with an accurate (declination-corrected) compass bearing.
+## License
 
----
-## Tech Stack
+Cam2Coords code and generated example images are [MIT](LICENSE). The DA3 Nested Giant Large 1.1 checkpoint is [CC BY-NC 4.0](https://huggingface.co/depth-anything/DA3NESTED-GIANT-LARGE-1.1), for non-commercial use. Bundled Leaflet is distributed under its [BSD-2-Clause license](assets/leaflet/LICENSE).
 
-- **PyTorch** / **Transformers** — model inference
-- **Depth Anything V3** — metric monocular depth estimation
-- **Gradio** — interactive web UI
-- **NumPy** / **Matplotlib** — array math, depth visualization
-- **Google Colab** — free GPU compute
-- **Hugging Face Static Spaces** — free static hosting
-
----
-## Future Improvements (as Planned)
-
-- Automatic mobile GPS + compass (phone sensors) instead of manual entry
-- Phone IMU integration for pitch/roll correction (removing the level-camera assumption)
-- Camera intrinsic calibration and lens-distortion correction
-- Object detection/segmentation to auto-select targets instead of manual clicks
-- Multi-point selection and mapping in a single session
-- AR-style live visualization
-- Native/PWA mobile experience
-- KML export
-- Calibrated uncertainty/error-ellipse estimation
- ---
+See [demo capture steps](docs/capture_demo.md) for screenshots and a GIF from a real inference run.
