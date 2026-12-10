@@ -1,13 +1,42 @@
-# Progress
+# Verification record
 
-| Phase | Status |
+## Purpose
+
+List the checks completed for the current implementation and the evidence still needed for release.
+
+## Table of contents
+
+1. [Verified locally](#verified-locally)
+2. [To be confirmed](#to-be-confirmed)
+3. [Related documents](#related-documents)
+
+## Verified locally
+
+| Area | Evidence |
 | --- | --- |
-| A · Correctness | Done. Verified the official DA3 API against pinned source and built its package wheel. The Chromium smoke test verified Gradio’s read-only image selection with real `(x, y)` events, calculation and file downloads. |
-| B · Evaluation | Done. Benchmark CLI, CSV template, ground-truth instructions and synthetic end-to-end tests. |
-| C · Geometry | Done. Optional pitch and roll, magnetic declination, and selectable WGS84 geodesic and spherical paths. |
-| D · Product | Done. Session targets, offline Leaflet map, GeoJSON/CSV/KML, generated example images, Dockerfile, CI matrix, static landing page and documentation. |
-| Real inference | Blocked locally. Checkpoint transfer did not complete and the local GPU has less VRAM than the model’s FP32 weights require. T4 verification remains open. |
-| Deployment checks | Local browser flow and static page verified. All 92 tests and Ruff passed on Python 3.10, 3.11 and 3.12. Hosted Colab, the Gradio public tunnel, and the Docker image build remain unverified. |
-| Owner input | Publish the Static Space and set `HF_SPACE_URL`. Collect reference photographs and coordinates for benchmarking. Capture the live demo after a successful real-model run. |
+| Tests and lint | 92 tests and Ruff passed. The matrix has passed locally on Python 3.10, 3.11, and 3.12 in WSL 2. |
+| Browser workflow | Two targets, map zoom, intrinsics override, and GeoJSON, CSV, and KML downloads passed with external browser requests blocked. |
+| CPU Docker image | The latest audited source built and passed the two-target browser workflow inside Docker. DA3 imported as the non-root user, and the Hugging Face cache was writable. Matplotlib fell back to a temporary cache. |
+| Benchmark | Empty-template and populated synthetic cases generated CSV and Markdown reports. |
+| DA3 integration | The pinned package built and imported locally. Official preprocessing and output conversion were exercised with synthetic Torch outputs. |
+| Static page | Rendered locally. The CSS and public repository and notebook references were checked. |
 
-Phase E is deferred.
+## To be confirmed
+
+| Area | Remaining evidence |
+| --- | --- |
+| Real CPU and CUDA inference | Load the full checkpoint and record the processed dimensions, actual depth interval, predicted intrinsics, runtime, and memory usage from a real photo. |
+| Colab | Complete the notebook on a Python 3.12 hosted GPU runtime and verify the link if sharing is used. |
+| Native Windows and macOS | Confirm dependency installation and browser startup on native systems. |
+| Publication and hosted CI | Publish updated source where the public notebook points and verify the GitHub workflow on the published revision. |
+| Static Space | Record the public Space URL after publication. |
+| Accuracy and live demo | Supply reference photographs and independently measured positions. Capture approved real-model screenshots or a GIF. |
+
+No full-checkpoint inference ran during the documentation audit. The local GPU has 6,141 MiB of VRAM and the checkpoint tensors alone require about 6.30 GiB in this adapter. The earlier full transfer did not finish. See [model notes](model_notes.md#memory-and-verification).
+
+## Related documents
+
+- [Project status](../README.md#project-status)
+- [Baseline and documentation audit](AUDIT.md)
+- [Benchmark guide](benchmark.md)
+- [Screenshot and demo guide](capture_demo.md)

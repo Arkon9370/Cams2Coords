@@ -1,132 +1,391 @@
 # Cam2Coords
 
-[![CI](https://github.com/Arkon9370/Cams2Coords/actions/workflows/ci.yml/badge.svg)](https://github.com/Arkon9370/Cams2Coords/actions/workflows/ci.yml)
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Arkon9370/Cams2Coords/blob/main/notebook/cam2coords_colab.ipynb)
+Estimate the latitude and longitude of a target selected in a single photograph using camera position, bearing, and monocular depth.
 
-Estimate the latitude and longitude of objects in a single photo. Supply the camera’s GPS position and compass bearing, then click the objects to locate. Depth Anything 3 estimates metric depth and camera intrinsics. Cam2Coords uses those estimates to project each clicked pixel onto WGS84.
+## Project status
 
-## Run locally
+**Overall stage** Research prototype with a verified local mock workflow and a CPU Docker build. Real-checkpoint inference and hosted deployment are to be confirmed.
 
-Use Python 3.10–3.12 in a virtual environment. Mock mode runs on CPU with deterministic synthetic depth and works offline after dependency installation.
+**Last updated** 2026-12-10.
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Local mock workflow | Completed | Chromium verified upload, depth preview, image clicks, and calculation for two targets. |
+| Image preparation and coordinate calculation | Completed | Tests cover EXIF orientation, resize alignment, focal overrides, pitch, roll, declination, and WGS84 projection with synthetic inputs. |
+| Offline map and GIS exports | Completed | The browser test exercised map zoom and verified GeoJSON, CSV, and KML downloads. |
+| Benchmark command | Completed | The template and a populated synthetic case produced CSV and Markdown reports. |
+| CPU Docker distribution | Completed | The image built and passed the mock browser workflow. Full-checkpoint inference in the container is to be confirmed. |
+| DA3 checkpoint inference | In Progress | The pinned package imports and its preprocessing and output conversion have been exercised. Full-checkpoint inference on CPU and CUDA is to be confirmed. |
+| Google Colab notebook | In Progress | The notebook exists. Its dependencies require a Python 3.12 runtime on Colab. A hosted GPU run and public Gradio link are to be confirmed. |
+| Hosted CI and Static Space | In Progress | The workflow and static page are present. Hosted CI for this code and the public Space URL are to be confirmed. |
+| Field benchmark and live demo | Planned | Reference data and real-model screenshots are to be confirmed. See [verification details](docs/PROGRESS.md). |
+
+## Table of contents
+
+1. [Project status](#project-status)
+2. [Overview](#overview)
+3. [Key features](#key-features)
+4. [Screenshots](#screenshots)
+5. [Tech stack](#tech-stack)
+6. [Architecture](#architecture)
+7. [Project structure](#project-structure)
+8. [Prerequisites](#prerequisites)
+9. [Installation and setup](#installation-and-setup)
+10. [Configuration](#configuration)
+11. [Running the application](#running-the-application)
+12. [User guide](#user-guide)
+13. [API reference](#api-reference)
+14. [Testing](#testing)
+15. [Troubleshooting](#troubleshooting)
+16. [Roadmap](#roadmap)
+17. [Contributing, licence, and acknowledgements](#contributing-licence-and-acknowledgements)
+
+## Overview
+
+A pixel identifies a direction in a camera image. Estimating its geographic position also requires depth and the camera’s position and orientation. Cam2Coords estimates optical-axis depth and camera intrinsics with Depth Anything 3, unprojects a selected pixel into camera coordinates, and converts the horizontal offset into a WGS84 coordinate.
+
+The workflow is relevant to geospatial and computer vision experiments where the photographer can supply the camera position and bearing. Each session processes one photo and can retain several target estimates. The app provides a local map and files suitable for GIS inspection.
+
+The projection is two-dimensional and assumes a pinhole camera with negligible lens distortion. Pitch and roll default to zero. Reflective, transparent, and textureless surfaces can affect monocular estimates, and sky classification can be wrong. A one-degree bearing error at 100 metres produces approximately 1.7 metres of lateral error by geometry. Field error and confidence intervals are to be confirmed. See [the projection and its limitations](docs/ARCHITECTURE.md#limitations).
+
+## Key features
+
+- Process an upright RGB photo and display its depth preview alongside the corresponding click image.
+- Use predicted intrinsics in real mode or supply a focal length, horizontal field of view, or 35 mm equivalent EXIF value.
+- Calculate coordinates using camera bearing, optional pitch and roll, and optional magnetic declination.
+- Add several targets, inspect them on a north-up local map, or open the selected target in Google Maps.
+- Export the target set as GeoJSON, CSV, or KML with camera and projection metadata.
+- Exercise the workflow offline in mock mode after installing dependencies.
+
+## Screenshots
+
+### Reference photo and depth map
+
+| Original courtyard photograph | Matching depth visualisation |
+| --- | --- |
+| ![DIODE colour photograph of a snowy courtyard with stone arches and a foreground shrub](docs/images/diode-courtyard-rgb.jpg) | ![DIODE depth visualisation of the same courtyard, showing the foreground shrub and more distant stone arches](docs/images/diode-courtyard-depth.jpg) |
+
+Both panels are published DIODE dataset images. A Cam2Coords result from a real photograph is to be confirmed. [Dataset page](https://diode-dataset.org/) and [MIT licence notice](docs/images/diode-LICENSE.txt).
+
+### Application screenshots
+
+The [mock walkthrough screenshots](docs/capture_demo.md#mock-screenshots) show the running application. The [user guide](#user-guide) links each image to the relevant step. [View the static landing page screenshot](docs/images/06-static-landing-page.png).
+
+## Tech stack
+
+The final column describes each tool’s technical role in this project.
+
+### Application and inference
+
+| Technology | Version | Used For | Why It Was Chosen |
+| --- | --- | --- | --- |
+| Python | 3.10 through 3.12 tested | Application, benchmark, and tests | Supports the pinned scientific and web dependencies and shares code across entry points. |
+| Gradio | 5.49.1 | Browser UI, events, and session state | Provides image selection, server callbacks, and downloadable files. |
+| Depth Anything 3 | Package 0.0.0, source revision `3d835ec` | Monocular depth and camera intrinsics | The selected nested checkpoint provides metric-scale depth and camera intrinsics together. |
+| PyTorch and torchvision | 2.8.0 and 0.23.0 in Docker and the documented local install | DA3 model and image preprocessing dependencies | Matching packages provide CPU execution and platform-specific CUDA builds. |
+
+### Image processing and geospatial output
+
+| Technology | Version | Used For | Why It Was Chosen |
+| --- | --- | --- | --- |
+| NumPy | 1.26.4 | Image and depth arrays | Keeps the estimator output as aligned float32 depth values. |
+| Pillow | 11.3.0 | Image decoding, EXIF orientation, and resizing | Preserves access to photo metadata and normalises uploads to RGB. |
+| Matplotlib | 3.10.7 | Depth colour preview | Maps valid depth values to display colours while retaining the metric data separately. |
+| pyproj | 3.6.1 on Python 3.10, 3.7.1 on Python 3.11 and 3.12 | WGS84 geodesic calculations | Solves the direct geodesic problem from a bearing and horizontal distance. |
+| Leaflet | 1.9.4, bundled | Interactive local map | Provides pan and zoom with a local coordinate system and no external map tiles. |
+
+### Packaging and verification
+
+| Technology | Version | Used For | Why It Was Chosen |
+| --- | --- | --- | --- |
+| Docker | Python 3.12 slim Bookworm base image | CPU packaging | Installs the documented inference dependencies into an isolated runtime. |
+| pytest and Ruff | 8.4.2 and 0.14.2 | Tests and lint | Check geometry, data handling, and source conventions across the Python matrix. |
+| Playwright | 1.55.0 | Chromium smoke test | Exercises real image clicks, callbacks, map controls, and downloads. |
+| GitHub Actions | Checkout v4 and Setup Python v5 | Hosted test workflow | Defines the same Python matrix and a browser job. |
+
+## Architecture
+
+### System components
+
+```mermaid
+flowchart LR
+    Browser["Browser with Gradio interface"] <--> App["Gradio application"]
+    App --> Pipeline["Shared photo and target pipeline"]
+    Pipeline --> Estimator["DA3 estimator or mock estimator"]
+    Pipeline --> Geo["Camera geometry and WGS84 projection"]
+    App --> Output["Target table, Leaflet map, and file downloads"]
+    Benchmark["Benchmark CLI"] --> Pipeline
+    Landing["Static landing page"] --> Notebook["Colab notebook"]
+    Notebook --> App
+```
+
+The app and benchmark share the same photo preparation and projection code. The static page links to the notebook. The notebook can launch the app in its runtime.
+
+### Data flow
+
+```mermaid
+flowchart LR
+    Photo["Photo and EXIF metadata"] --> Prepare["Orient, convert to RGB, and resize"]
+    Prepare --> Depth["Processed image, depth, sky mask, and intrinsics"]
+    Depth --> Pixel["Select and validate a pixel"]
+    Override["Optional intrinsics override"] --> Pixel
+    Pixel --> Camera["Unproject to camera coordinates"]
+    Pose["Camera position, bearing, and attitude"] --> NED["Rotate to North-East-Down"]
+    Camera --> NED
+    NED --> WGS["Project the horizontal offset onto WGS84"]
+    WGS --> Targets["Session targets and GIS exports"]
+```
+
+The processed image and depth grid have matching dimensions. The app uses optical-axis depth in metres to unproject a click. Horizontal projection produces a latitude and longitude.
+
+### Main request sequence
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant App as Gradio
+    participant Estimator as Depth estimator
+    participant Projection as Projection pipeline
+    User->>App: Upload photo and select Process Image
+    App->>Estimator: Infer depth from prepared image
+    Estimator-->>App: Return aligned image, depth, mask, and intrinsics
+    App-->>User: Show the photo and depth preview
+    User->>App: Click the photo and add a target
+    App->>Projection: Resolve pixel and camera settings
+    Projection-->>App: Return projected target
+    App-->>User: Refresh the results table and map
+    User->>App: Select an export format
+    App-->>User: Return a download for the target set
+```
+
+One processing request prepares the photo for subsequent target calculations. Exports use the current target set. See [architecture details](docs/ARCHITECTURE.md).
+
+## Project structure
+
+| Path | Purpose |
+| --- | --- |
+| [`app.py`](app.py) | Gradio interface, session state, and launch options. |
+| [`config.py`](config.py), [`model.py`](model.py) | Defaults, checkpoint selection, and estimator implementations. |
+| [`pipeline.py`](pipeline.py), [`utils.py`](utils.py) | Photo preparation, intrinsics selection, and target calculation. |
+| [`geometry.py`](geometry.py), [`gps.py`](gps.py) | Camera transforms, geodesy, and GIS serialisation. |
+| [`map_preview.py`](map_preview.py), [`exports.py`](exports.py) | Offline map and temporary download files. |
+| [`scripts/`](scripts/), [`tests/`](tests/) | Benchmark, demo image generation, browser automation, and tests. |
+| [`examples/`](examples/), [`docs/`](docs/) | Synthetic inputs, benchmark template, and documentation. |
+| [`notebook/`](notebook/), [`hf-static/`](hf-static/), [`Dockerfile`](Dockerfile) | Colab, static hosting, and CPU container entry points. |
+
+## Prerequisites
+
+- Python 3.10 through 3.12 and Git for a source installation. Mock mode needs no model weights or GPU.
+- Docker Engine or Docker Desktop for container builds. The supplied Dockerfile installs CPU inference dependencies.
+- Internet access for installation and the first real-mode checkpoint retrieval. The checkpoint file is about 6.30 GiB. Allow additional disk for dependencies and cache, and memory for weights and inference overhead. Measured peak requirements are to be confirmed. [Model notes](docs/model_notes.md#memory-and-verification)
+
+## Installation and setup
+
+The commands assume a checkout containing this README and its companion files. A fresh clone tracks the repository’s default branch. Through the audit, GitHub’s `main` still contained the earlier notebook.
 
 ```bash
 git clone https://github.com/Arkon9370/Cams2Coords
 cd Cams2Coords
-python -m pip install -r requirements.txt
-python app.py --mock
 ```
 
-Open `http://127.0.0.1:7860` and upload either [synthetic example](examples/). Click **Process Image**, click anywhere on the processed photo and select **Calculate GPS & Add Target**. Repeat for additional points. The result table, map and downloads use the current set of points. **Clear targets** empties the set. Processing a new photo starts a new set.
+| Platform | Native source installation | Docker |
+| --- | --- | --- |
+| Linux and Windows via WSL 2 | Linux commands verified in WSL 2 with Python 3.10, 3.11, and 3.12. | Built and smoke-tested with Docker Engine in WSL 2. |
+| Windows native | PowerShell commands below. Native verification is to be confirmed. | Use Docker Desktop with Linux containers. Native Windows host verification is to be confirmed. |
+| macOS | Use the POSIX commands below with a compatible Python. Native verification is to be confirmed. | Use Docker Desktop with Linux containers. macOS host verification is to be confirmed. |
 
-For real inference, install matched PyTorch and torchvision wheels for your machine before installing the pinned DA3 dependencies. The first command below uses the Linux/Windows CPU wheels. For NVIDIA CUDA 12.8, use the PyTorch `cu128` wheel index for the same versions. Check the [PyTorch installation guide](https://pytorch.org/get-started/previous-versions/) for other platforms.
+### Source installation without Docker
+
+1. On Linux, WSL 2, or macOS, run these commands in the checkout. Use a Python executable from the supported version range.
+
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install -r requirements.txt
+   ```
+
+2. On native Windows, use PowerShell from the checkout. The example selects Python 3.12 through the Python launcher.
+
+   ```powershell
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+3. For real inference on Linux, WSL 2, or Windows with matching wheels available, install the CPU packages below. Use the virtual environment executable shown above for native Windows. For a compatible NVIDIA CUDA 12.8 installation, use the `cu128` wheel index instead of `cpu`. For macOS, use the Apple Silicon commands below if the wheels match your environment. [PyTorch installation guide](https://pytorch.org/get-started/previous-versions/)
+
+   ```bash
+   python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+   python -m pip install -r requirements-model.txt
+   python -m pip install --no-deps -r requirements-da3.txt
+   ```
+
+4. For real inference on Apple Silicon with Python 3.12, the pinned PyTorch and torchvision versions have macOS arm64 wheels. The pinned pycolmap wheel requires macOS 14 or later. Use the CPU mode for this setup. The full native install is to be confirmed. The same pinned releases have no Python 3.12 macOS Intel wheels for those packages. [PyTorch release](https://pypi.org/project/torch/2.8.0/#files), [torchvision release](https://pypi.org/project/torchvision/0.23.0/#files), and [pycolmap release](https://pypi.org/project/pycolmap/3.12.6/#files).
+
+   ```bash
+   python -m pip install torch==2.8.0 torchvision==0.23.0
+   python -m pip install -r requirements-model.txt
+   python -m pip install --no-deps -r requirements-da3.txt
+   ```
+
+The model requirements add DA3 runtime dependencies. The final command installs the pinned DA3 source while keeping those selected dependencies.
+
+### Docker installation
+
+1. Start Docker and build the image from the checkout. The Docker recipe installs the real-mode CPU dependencies even if you plan to use mock mode.
+
+   ```bash
+   docker build -t cam2coords .
+   ```
+
+2. Follow [the container launch commands](#running-the-application). Container build verification covers the Linux image on the WSL 2 host.
+
+## Configuration
+
+| Name | Required | Default | Description |
+| --- | --- | --- | --- |
+| `CAM2COORDS_HOST` | No | `127.0.0.1` | Local Gradio bind address. The Docker entry point passes `0.0.0.0`. |
+| `CAM2COORDS_PORT` | No | `7860` | Local Gradio port. The Docker entry point passes `7860`. |
+| `CAM2COORDS_DEVICE` | No | `auto` | Estimator device. Use `cpu` or `cuda` to select explicitly. |
+| `CAM2COORDS_DA3_RESOLUTION` | No | `504` | DA3 longest-side processing resolution in pixels. Use a multiple of 14, at least 56. |
+| `GRADIO_ANALYTICS_ENABLED` | No | `False` | Default analytics setting supplied before importing Gradio. |
+| `HF_HOME` | No | Set by Hugging Face Hub locally. Docker sets `/home/cam2coords/.cache/huggingface`. | Cache location used by the model download. |
+
+CLI flags override the corresponding `CAM2COORDS_*` values. In [`config.py`](config.py), `GEODESY_METHOD` defaults to `geodesic`. The available alternative is `spherical`. The Static Space URL is to be confirmed.
+
+## Running the application
+
+### Local launch
+
+1. Start mock mode for a reproducible demo.
+
+   ```bash
+   python app.py --mock
+   ```
+
+   In native Windows PowerShell, use `.\.venv\Scripts\python.exe app.py --mock` from the checkout.
+
+2. With the model dependencies installed, choose a real-mode device if needed. The first photo starts checkpoint loading. A local checkpoint directory can supply `config.json` and `model.safetensors` from the selected model card.
+
+   ```bash
+   python app.py --device auto
+   python app.py --device cpu --resolution 336
+   python app.py --device cuda
+   python app.py --device cpu --checkpoint-dir /path/to/checkpoint
+   ```
+
+3. Open `http://127.0.0.1:7860`. You can change the bind address and port with `--host` and `--port`. The optional `--share` requests a temporary public Gradio link. Use local mode for photos or camera coordinates you want to keep private.
+
+### Container launch
+
+Run one of the following commands after building the image. The second command uses a named volume for the checkpoint cache.
 
 ```bash
-python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
-python -m pip install -r requirements-model.txt
-python -m pip install --no-deps -r requirements-da3.txt
-```
-
-The DA3 requirements install the audited source revision and include the API’s runtime dependencies. The model downloads on the first **Process Image** request. Its FP32 checkpoint is approximately 6.30 GiB before runtime overhead. CUDA uses FP16 autocast and CPU uses FP32. See [model notes](docs/model_notes.md) for the verified API contract and hardware checks.
-
-| Local setup | Command |
-| --- | --- |
-| Try the full UI without the checkpoint | `python app.py --mock` |
-| Use CUDA when available, otherwise use CPU | `python app.py --device auto` |
-| Run on CPU with a smaller inference image | `python app.py --device cpu --resolution 336` |
-| Run on an NVIDIA GPU with CUDA-enabled PyTorch | `python app.py --device cuda` |
-| Use a downloaded copy of the same checkpoint | `python app.py --device cpu --checkpoint-dir /path/to/checkpoint` |
-
-A local checkpoint directory must contain `config.json` and `model.safetensors` from the model card. The app reports if the selected GPU is unavailable or has insufficient VRAM for the weights. CPU inference still needs enough system RAM. The default resolution is 504 pixels on the longest side. Lowering it reduces activation memory and may reduce depth detail.
-
-Flags take precedence over `CAM2COORDS_DEVICE` (default `auto`) and `CAM2COORDS_DA3_RESOLUTION` (default `504`). Use `--host` and `--port` or set `CAM2COORDS_HOST` and `CAM2COORDS_PORT` to change the local server address. Use `--share` to request a temporary public Gradio URL.
-
-## Deployment
-
-- **Colab demo.** Open the [notebook](https://colab.research.google.com/github/Arkon9370/Cams2Coords/blob/main/notebook/cam2coords_colab.ipynb), select a T4 runtime if available and run all cells. It installs the pinned DA3 source, reports the GPU, runs the tests and starts Gradio. The public link is temporary. GPU availability varies, T4 peak memory is pending measurement, and free managed runtimes can terminate workloads that primarily use an external web UI. [Colab FAQ](https://research.google.com/colaboratory/faq.html)
-- **Static Hugging Face Space.** Publish the contents of [hf-static/](hf-static/) to a Static Space. The site links to this repository and Colab and runs no inference. Static Spaces are free per Hugging Face’s documentation checked on 2026-12-06. CPU Basic lists no hourly charge, but creating a new Gradio or Docker Space requires a paid plan. [Spaces overview](https://huggingface.co/docs/hub/spaces-overview)
-- **Persistent self-hosting.** Build the CPU container with the commands below. For a Hugging Face Docker Space, push this repository to a Docker SDK Space and add a README front matter block containing `sdk: docker` and `app_port: 7860`. Select hardware with enough memory for the weights and inference. [Docker Spaces](https://huggingface.co/docs/hub/spaces-sdks-docker)
-
-```bash
-docker build -t cam2coords .
 docker run --rm -p 127.0.0.1:7860:7860 cam2coords --mock
-docker run --rm -p 127.0.0.1:7860:7860 \
-  -v cam2coords-models:/home/cam2coords/.cache/huggingface cam2coords
+docker run --rm -p 127.0.0.1:7860:7860 -v cam2coords-models:/home/cam2coords/.cache/huggingface cam2coords --device cpu
 ```
 
-## Pipeline
+### Colab and static hosting
 
-```mermaid
-flowchart LR
-    A[Photo and EXIF] --> B[DA3 Nested Giant Large 1.1]
-    B --> C[Processed RGB, metre depth, intrinsics, sky mask]
-    C --> D[Clicked pixel and pinhole unprojection]
-    D --> E[Camera to North-East-Down]
-    F[Camera GPS, heading and optional attitude] --> E
-    E --> G[WGS84 geodesic]
-    G --> H[Target table, map, GIS exports]
-```
+1. Open the [repository notebook](notebook/cam2coords_colab.ipynb). The [public Colab link](https://colab.research.google.com/github/Arkon9370/Cams2Coords/blob/main/notebook/cam2coords_colab.ipynb) follows GitHub’s `main`.
+2. Select a GPU if available, and choose the `2026.07` Python 3.12 runtime under **Runtime**, **Change runtime type**. The default Python 3.13 Colab environment is incompatible with the pinned project dependencies. [Colab runtime versions](https://research.google.com/colaboratory/runtime-version-faq.html)
+3. Run the installation and checks before the launch cell. The launch cell requests a temporary link. A successful hosted inference run is to be confirmed. Free managed Colab runtimes restrict use primarily through an external web interface. [Colab FAQ](https://research.google.com/colaboratory/faq.html)
 
-The photo is oriented from EXIF, converted to RGB, and resized. The clickable photo matches the depth grid exactly. The depth array remains float32 metres. Its colour preview labels the usable depth interval and masks sky and missing values.
+For a landing page or persistent deployment, see [the Static Space guide](hf-static/README.md) and [deployment boundaries](docs/ARCHITECTURE.md#deployment).
 
-For depth `Z` at pixel `(x, y)`, the camera-frame point is `((x − cx)Z/fx, (y − cy)Z/fy, Z)`, in right/down/forward order. Automatic mode uses the DA3 focal lengths and principal point. The advanced overrides take precedence in this order.
+## User guide
 
-1. **Focal length** in pixels of the original upright photo.
-2. **Horizontal field of view** in degrees, with `f = (W/2) / tan(HFOV/2)`.
-3. **EXIF 35 mm equivalent** if enabled and present. This uses the full-frame diagonal for the field-of-view estimate.
-4. **DA3 prediction** with no camera calibration required.
+### Process a photo and add targets
 
-Overrides use the original image centre and scale horizontally and vertically into the inference frame. The UI reports the focal lengths and source and flags an implied horizontal FOV outside 20–140°.
+1. Start mock mode and upload [the synthetic landscape](examples/synthetic-landscape.png). Keep the mock camera inputs at zero. For a real photo, supply the camera latitude, longitude, and clockwise bearing from north.
 
-Angles use a clockwise heading from north, positive pitch up and positive roll camera-right down. Enter an east-positive magnetic declination if your compass reports magnetic north. With a level camera and true bearing `θ`, the original rotation gives `N = Z cos θ − X sin θ`, `E = Z sin θ + X cos θ`, and `D = Y`. With tilt, the camera-to-NED rotation is `Rz(yaw) Ry(pitch) Rx(roll)` on the forward/right/down axes.
+   ![Synthetic landscape uploaded beside camera latitude, longitude, and bearing fields](docs/images/01-upload-and-camera-settings.png)
 
-WGS84 uses the geodesic direct problem with horizontal distance `hypot(N, E)` and bearing `atan2(E, N)`. Set `GEODESY_METHOD = "spherical"` in [config.py](config.py) for the legacy fast path, which uses 111,111 m per degree latitude and a cosine correction for longitude. It agrees within 6 m in tests at 999 m, across eight directions and latitudes from −80° to 80°. Use WGS84 near the poles or when projecting longer distances.
+2. Select **Process Image**, then click an object in the processed photo. Expect a depth preview, focal source, and a selected pixel coordinate. [View the processed photo and depth preview](docs/images/02-processed-photo-and-depth.png).
 
-## Map and GIS export
+3. Select **Calculate GPS & Add Target**. Click another pixel and repeat. Expect one row per target and a local map showing the camera and both estimates. Use **Clear targets** to empty the table. Processing another photo also clears the target set. [View two targets and the local map](docs/images/04-target-results-and-map.png).
 
-The north-up local map supports zoom and pan and shows the camera, its true heading and all estimated targets. It uses bundled Leaflet with a local metre grid and no external map tiles. The most recently selected target also has a Google Maps link.
+### Adjust camera and intrinsics options
 
-- **GeoJSON** exports a WGS84 FeatureCollection with longitude/latitude coordinate order.
-- **CSV** exports one row per target, including its coordinates and depth.
-- **KML** exports placemarks for Google Earth and compatible GIS tools.
+1. Open **Camera attitude and declination**. Enter measured values if available. Positive pitch raises the lens, positive roll lowers camera-right, and magnetic declination is positive east. Use zero declination for a bearing already referenced to true north.
+2. Open **Advanced: override intrinsics** only when you have an override. Priority is focal length in original upright image pixels, horizontal field of view, enabled 35 mm equivalent EXIF, then estimator intrinsics. Calculate again and check the focal source and corrected true bearing in the result.
 
-All three formats include camera position, input azimuth, true bearing, declination, pitch, roll, optical-axis depth, horizontal distance, slant range, focal source and a UTC timestamp for each estimate.
+   ![Expanded camera attitude and intrinsics override controls](docs/images/03-camera-and-intrinsics-options.png)
 
-## Evaluation
+### Export a target set
 
-See [benchmark collection and CSV format](docs/benchmark.md). The evaluator reports per-case horizontal error, optional range and optical-axis depth errors, and mean, median and p90 across cases.
+1. Calculate at least one target, then select **Export GeoJSON**, **Export CSV**, or **Export KML**.
+2. Download the resulting file. Expect all current targets and metadata including camera location, heading, optical-axis depth, horizontal distance, slant range, and a UTC timestamp. GeoJSON and KML use longitude before latitude.
 
-```bash
-python scripts/benchmark.py examples/benchmark_template.csv --output benchmark_results
-```
+   ![Local map and GIS export controls with a generated GeoJSON download](docs/images/05-gis-export.png)
 
-| Dataset | Horizontal mean / median / p90 |
+### Run a benchmark
+
+1. Copy [the benchmark template](examples/benchmark_template.csv) and enter independently measured coordinates.
+2. Run the benchmark command in [the benchmark guide](docs/benchmark.md#run-the-benchmark). Expect a per-case CSV and a Markdown summary. The guide includes the observed empty-template output and explains how to collect field data.
+
+## API reference
+
+The project exposes Python integration functions and Gradio callbacks. The app hides Gradio’s API documentation page. A versioned HTTP API is to be confirmed.
+
+| Interface | Contract |
 | --- | --- |
-| Reference photographs | Pending. Run `scripts/benchmark.py` on real data. |
+| `app.build_demo(estimator=None, *, mock=False)` | Builds the Gradio interface with an optional custom estimator. |
+| `model.DepthEstimator.infer(image_np)` | Accepts a non-empty RGB uint8 array and returns aligned processed RGB, float32 depth in metres, sky mask, and intrinsics in a `DepthResult`. |
+| `pipeline.prepare_photo(path, estimator)` | Reads a file, applies EXIF orientation and downscaling, and returns a prepared photo with its estimator result. |
+| `pipeline.choose_intrinsics(photo, focal_px=None, hfov_deg=None, use_exif=False)` | Resolves intrinsics in the processed image frame. |
+| `pipeline.locate(result, pixel, lat, lon, azimuth, ...)` | Projects an integer pixel in `(x, y)` order to a `GeoPoint` with target coordinates and metadata. |
+| `gps.points_to_geojson`, `gps.points_to_csv`, `gps.points_to_kml` | Serialize a list of points and their available metadata. |
 
-Automated checks use a known-depth plane and cover cardinal headings, off-centre pixels, high latitudes, EXIF handling, intrinsics scaling and GIS exports. The Chromium smoke test exercises real Gradio click events and downloads with external browser requests blocked.
+Run `python app.py --help` or `python scripts/benchmark.py --help` for command-line arguments.
 
-```bash
-python -m pip install -r requirements-dev.txt
-pytest -q
-ruff check
-python -m pip install playwright==1.55.0
-python -m playwright install chromium
-python scripts/smoke_browser.py
-```
+## Testing
 
-## Limitations
+1. Install the development requirements, then run the tests and lint.
 
-| Factor | Effect on accuracy |
+   ```bash
+   python -m pip install -r requirements-dev.txt
+   pytest -q
+   ruff check
+   ```
+
+2. To run the browser test, install Playwright and Chromium. If Chromium is already installed, pass its executable with `--chromium`.
+
+   ```bash
+   python -m pip install playwright==1.55.0
+   python -m playwright install chromium
+   python scripts/smoke_browser.py
+   ```
+
+The audit reran 92 passing tests, Ruff, and the Chromium mock workflow. The test matrix has passed locally on Python 3.10, 3.11, and 3.12. Browser requests to external hosts are blocked during the smoke test. The [CI workflow](.github/workflows/ci.yml) defines hosted checks for the same Python versions. Hosted results for this branch are to be confirmed.
+
+## Troubleshooting
+
+| Symptom | What to check |
 | --- | --- |
-| Monocular depth and intrinsics | Accuracy varies by scene. Textureless, transparent and reflective regions can give poor depth or focal estimates. Real-world error is unmeasured in this repository. |
-| Sky | Classification can miss sky or mark valid surfaces as sky. A pixel classified as sky is rejected. |
-| Camera pose and lens | Pitch and roll default to zero. Enter measured values for a tilted camera. The pinhole model assumes negligible lens distortion. |
-| Camera position and bearing | An error in the camera coordinates shifts the estimate. At 100 m, a 1° heading error gives about 1.7 m of sideways error. |
-| Horizontal projection | WGS84 output is two-dimensional. It uses the horizontal displacement and does not estimate terrain elevation. |
-| Uncertainty | Outputs are point estimates without calibrated confidence intervals. Use independent measurements for survey work. |
+| No image or unreadable image | Upload a readable JPEG, PNG, or WebP with each side at least 32 pixels. For an elongated image, try a less extreme crop. |
+| Camera input rejected | Enter latitude from -90 to 90, longitude from -180 to 180, and azimuth from 0 to 360. |
+| Selected pixel is sky or depth is undefined | Select a visible object or nearby surface and calculate again. |
+| Reported field of view is outside the expected range | Check the focal source and supply a known focal length or field of view if available. |
+| CUDA is unavailable | Check the NVIDIA driver and that PyTorch was installed with CUDA support. CPU and mock mode are separate launch options. |
+| GPU memory error | Use a device that can hold the weights and runtime overhead. A lower resolution reduces activation memory. |
+| Model fails to load | Check network access, disk and memory, the pinned dependencies, and both required files if you used `--checkpoint-dir`. |
+| Colab dependency installation fails | Verify that the selected runtime uses Python 3.12. |
+| Docker reports a Matplotlib cache warning | The tested image fell back to a temporary cache and completed the mock workflow. |
 
-## License
+## Roadmap
 
-Cam2Coords code and generated example images are [MIT](LICENSE). The DA3 Nested Giant Large 1.1 checkpoint is [CC BY-NC 4.0](https://huggingface.co/depth-anything/DA3NESTED-GIANT-LARGE-1.1), for non-commercial use. Bundled Leaflet is distributed under its [BSD-2-Clause license](assets/leaflet/LICENSE).
+| Item | Status | Evidence needed |
+| --- | --- | --- |
+| Full-checkpoint evaluation | In Progress | A reproducible real-photo run with CPU or CUDA, measured peak memory, and model output. |
+| Hosted Colab and CI verification | In Progress | A hosted run and a CI result for the updated code. |
+| Static Space publication | Planned | Public Space URL and confirmation of deployment. |
+| Field benchmark and live demo capture | Planned | Reference photos with independently measured coordinates and approved real-model screenshots. |
 
-See [demo capture steps](docs/capture_demo.md) for screenshots and a GIF from a real inference run.
+## Contributing, licence, and acknowledgements
+
+1. Read [the architecture guide](docs/ARCHITECTURE.md) and [verification record](docs/PROGRESS.md).
+2. Run the tests and lint before submitting a change. Update the relevant guide when a command, behaviour, or supported environment changes.
+
+Cam2Coords code and its generated examples are distributed under the [MIT licence](LICENSE). The [DA3 Nested Giant Large 1.1 checkpoint](https://huggingface.co/depth-anything/DA3NESTED-GIANT-LARGE-1.1) is separately licensed CC BY-NC 4.0 for non-commercial use. Bundled Leaflet is covered by its [BSD 2-Clause licence](assets/leaflet/LICENSE).
+
+Cam2Coords is credited to Arkon9370 and contributors. The DA3 model and inference package are from [ByteDance Seed’s Depth Anything 3 project](https://github.com/ByteDance-Seed/Depth-Anything-3). The offline map uses [Leaflet](https://leafletjs.com/).
