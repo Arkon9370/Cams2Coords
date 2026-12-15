@@ -1,0 +1,16 @@
+services:
+  app:
+    image: cam2coords:cuda12.8
+    build:
+      target: inference
+      args:
+        TORCH_VARIANT: cu128
+    environment:
+      CAM2COORDS_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

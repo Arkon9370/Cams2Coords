@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
+
+ENV VIRTUAL_ENV=/opt/cam2coords \
+    PATH=/opt/cam2coords/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+
+FROM base AS ui-deps
+COPY requirements.txt ./
+RUN python -m venv "$VIRTUAL_ENV" \
+    && python -m pip install --no-cache-dir -r requirements.txt
+
+FROM ui-deps AS inference-deps
+ARG TORCH_VARIANT=cpu
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+RUN case "$TORCH_VARIANT" in cpu|cu128) ;; *) exit 2 ;; esac \
+    && python -m pip install --no-cache-dir \
+       --index-url "https://download.pytorch.org/whl/$TORCH_VARIANT" \
+       "torch==2.8.0+$TORCH_VARIANT" "torchvision==0.23.0+$TORCH_VARIANT"
+COPY requirements-model.txt requirements-da3.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-model.txt \
+    && python -m pip install --no-cache-dir --no-deps -r requirements-da3.txt
+
+FROM base AS runtime
+ENV HF_HOME=/home/cam2coords/.cache/huggingface
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 cam2coords \
+    && install -d -o cam2coords -g cam2coords /home/cam2coords/.cache "$HF_HOME"
+COPY *.py ./
+COPY assets/leaflet ./assets/leaflet
+COPY scripts/benchmark.py ./scripts/benchmark.py
+USER cam2coords
+EXPOSE 7860
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=4 \
+    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:7860/config', timeout=3).close()"]
+ENTRYPOINT ["python", "app.py", "--host", "0.0.0.0", "--port", "7860"]
+
+FROM runtime AS mock
+COPY --from=ui-deps /opt/cam2coords /opt/cam2coords
+CMD ["--mock"]
+
+FROM runtime AS inference
+COPY --from=inference-deps /opt/cam2coords /opt/cam2coords
+CMD []

@@ -1,0 +1,21 @@
+# Include only files needed to build the application.
+**
+!/app.py
+!/config.py
+!/exports.py
+!/geometry.py
+!/gps.py
+!/map_preview.py
+!/model.py
+!/pipeline.py
+!/utils.py
+!/requirements.txt
+!/requirements-model.txt
+!/requirements-da3.txt
+!/assets/
+!/assets/leaflet/
+!/assets/leaflet/LICENSE
+!/assets/leaflet/leaflet.css
+!/assets/leaflet/leaflet.js
+!/scripts/
+!/scripts/benchmark.py

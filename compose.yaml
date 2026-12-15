@@ -1,0 +1,19 @@
+services:
+  app:
+    image: cam2coords:${CAM2COORDS_BUILD_TARGET:-inference}
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Dockerfile.compose
+      target: ${CAM2COORDS_BUILD_TARGET:-inference}
+    environment:
+      CAM2COORDS_DEVICE: cpu
+      CAM2COORDS_DA3_RESOLUTION: ${CAM2COORDS_DA3_RESOLUTION:-504}
+    ports:
+      - "127.0.0.1:${CAM2COORDS_HOST_PORT:-7860}:7860"
+    volumes:
+      - model-cache:/home/cam2coords/.cache/huggingface
+
+volumes:
+  model-cache:
+    name: ${CAM2COORDS_CACHE_VOLUME:-${COMPOSE_PROJECT_NAME}-model-cache}
