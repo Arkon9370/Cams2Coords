@@ -8,6 +8,7 @@
 !/map_preview.py
 !/model.py
 !/pipeline.py
+!/resources.py
 !/utils.py
 !/requirements.txt
 !/requirements-model.txt

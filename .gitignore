@@ -29,3 +29,8 @@ hf_token.txt
 *.pt
 *.pth
 benchmark_results.md
+
+# Standalone builds
+/build/
+/dist/
+/.venv-build/

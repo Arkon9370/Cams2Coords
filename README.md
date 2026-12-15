@@ -4,9 +4,9 @@ Estimate the latitude and longitude of a target selected in a single photograph 
 
 ## Project status
 
-**Overall stage** Research prototype with a verified local mock workflow and a CPU Docker build. Real-checkpoint inference and hosted deployment are to be confirmed.
+**Overall stage** Research prototype with a verified local mock workflow, CPU Docker image, and Linux CPU standalone build. Real-checkpoint inference and hosted deployment are to be confirmed.
 
-**Last updated** 2026-12-10.
+**Last updated** 2026-12-15.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ Estimate the latitude and longitude of a target selected in a single photograph 
 | Offline map and GIS exports | Completed | The browser test exercised map zoom and verified GeoJSON, CSV, and KML downloads. |
 | Benchmark command | Completed | The template and a populated synthetic case produced CSV and Markdown reports. |
 | CPU Docker distribution | Completed | The image built and passed the mock browser workflow. Full-checkpoint inference in the container is to be confirmed. |
+| Linux CPU standalone | Completed | The Ubuntu 22.04 build passed the offline self-test and the mock browser workflow. |
+| Windows and CUDA standalone releases | In Progress | The release workflow defines the native build matrix. The Windows and CUDA builds and GitHub publishing are to be confirmed. |
 | DA3 checkpoint inference | In Progress | The pinned package imports and its preprocessing and output conversion have been exercised. Full-checkpoint inference on CPU and CUDA is to be confirmed. |
 | Google Colab notebook | In Progress | The notebook exists. Its dependencies require a Python 3.12 runtime on Colab. A hosted GPU run and public Gradio link are to be confirmed. |
 | Hosted CI and Static Space | In Progress | The workflow and static page are present. Hosted CI for this code and the public Space URL are to be confirmed. |
@@ -99,9 +101,10 @@ The final column describes each tool’s technical role in this project.
 | Technology | Version | Used For | Why It Was Chosen |
 | --- | --- | --- | --- |
 | Docker | Python 3.12 slim Bookworm base image | CPU packaging | Installs the documented inference dependencies into an isolated runtime. |
+| PyInstaller | 6.16.0 | Standalone Windows and Linux packaging | Bundles the application, Gradio assets and native Python dependencies in one directory. |
 | pytest and Ruff | 8.4.2 and 0.14.2 | Tests and lint | Check geometry, data handling, and source conventions across the Python matrix. |
 | Playwright | 1.55.0 | Chromium smoke test | Exercises real image clicks, callbacks, map controls, and downloads. |
-| GitHub Actions | Checkout v4 and Setup Python v5 | Hosted test workflow | Defines the same Python matrix and a browser job. |
+| GitHub Actions | Checkout v4 and Setup Python v5 | Hosted tests and release builds | Runs source tests and builds release executables on their target operating systems. |
 
 ## Architecture
 
@@ -253,6 +256,39 @@ The model requirements add DA3 runtime dependencies. The final command installs 
 CLI flags override the corresponding `CAM2COORDS_*` values. In [`config.py`](config.py), `GEODESY_METHOD` defaults to `geodesic`. The available alternative is `spherical`. The Static Space URL is to be confirmed.
 
 ## Running the application
+
+### Standalone executables
+
+The [GitHub Releases page](https://github.com/Arkon9370/Cams2Coords/releases) is the download location once a tagged build is published. Choose the x64 build for your OS.
+
+| Archive name ending | Use |
+| --- | --- |
+| `windows-x64-cpu.zip` or `linux-x64-cpu.tar.gz` | Use on supported x64 systems without an NVIDIA GPU, or to minimise download size. |
+| `windows-x64-cuda.zip` or `linux-x64-cuda.tar.gz` | Use for NVIDIA CUDA acceleration. In `auto` mode the same build uses CPU when CUDA is unavailable. |
+
+The release targets Windows 11 x64 and Ubuntu 22.04 x64 or newer compatible Linux distributions. The extracted package includes Python. For CUDA 12.6, use an NVIDIA driver at version **560.35.05** or newer on Linux and **561.17** or newer on Windows, based on NVIDIA's CUDA 12.6 Update 3 driver versions. The CUDA Toolkit is unnecessary on the target machine. DA3 requires about 6.30 GiB of VRAM for the weights alone, plus runtime overhead. Use CPU or mock mode on smaller GPUs. Peak system RAM and VRAM for real inference are to be confirmed. [NVIDIA CUDA 12.6 release notes](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-toolkit-release-notes/index.html), [model notes](docs/model_notes.md#memory-and-verification)
+
+Allow disk space for the archive, the extracted directory, and the checkpoint (6.30 GiB for real mode). Download and verify the SHA256 of each archive or part listed in `SHA256SUMS.txt`. On Linux use `sha256sum --ignore-missing -c SHA256SUMS.txt` in the download directory and confirm every file you intend to use reports `OK`. On Windows run `Get-FileHash -Algorithm SHA256 -LiteralPath .\<downloaded-file>` and compare its hash with the matching line. If you downloaded numbered parts, follow the [reassembly commands](packaging/release-notes.md#standalone-downloads) before extracting.
+
+The local Linux CPU archive was 509 MiB and used about 1.5 GiB when extracted. Its offline self-test ran in a minimal Ubuntu 22.04 container without Python or extra system packages. Windows and CUDA archive sizes are to be confirmed.
+
+1. Extract the whole directory. Keep the executable and its `_internal` directory together.
+2. Start `Cam2Coords.exe` on Windows or run `./Cam2Coords` on Linux. The app opens your browser at a local URL and logs the active port and device. If the browser does not open, copy the URL from the console.
+3. For real inference, upload and process a photo to retrieve the official checkpoint. The console reports download and SHA256 verification progress. For offline use, point `--checkpoint-dir` to a complete checkpoint containing `config.json` and `model.safetensors`, or use `--mock` to try the interface with synthetic depth.
+
+| Standalone option | Description |
+| --- | --- |
+| `--device {auto,cpu,cuda}` | Default `auto`. Uses CUDA if PyTorch detects it. `CAM2COORDS_DEVICE` changes the default. |
+| `--port PORT` | Preferred loopback port. Defaults to `CAM2COORDS_PORT` or 8000. An occupied port, or port 0, selects a free port. |
+| `--no-browser` | Start the server and print the URL without opening a browser. |
+| `--models-dir PATH` | Override the cache directory for the official checkpoint. |
+| `--checkpoint-dir PATH` | Load a checkpoint directory you already have and trust. |
+| `--resolution PIXELS` | DA3 longest-side processing resolution. |
+| `--mock` | Start with synthetic depth. |
+| `--version` | Print the build version and exit. |
+| `--selftest` | Check localhost HTTP and static UI, CPU native libraries, model imports and the offline synthetic depth pipeline, then exit. |
+
+Uploads, temporary exports, and caches use `%LOCALAPPDATA%\Cam2Coords` on Windows or `$XDG_DATA_HOME/Cam2Coords` on Linux (by default `~/.local/share/Cam2Coords`). Logs appear in the console and rotate in `cam2coords.log` in that directory. Windows may warn about unsigned binaries through SmartScreen or antivirus; verify the checksum and publisher before running the download. On Linux, browser opening requires a configured desktop and `xdg-open`. See [RELEASING.md](RELEASING.md) for local builds and release verification.
 
 ### Local launch
 

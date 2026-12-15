@@ -1,6 +1,9 @@
 .git
 .venv
+.venv-build
 venv
+build
+dist
 .env
 .cache
 .pytest_cache

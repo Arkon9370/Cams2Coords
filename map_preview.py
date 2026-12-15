@@ -4,11 +4,11 @@ import math
 from functools import lru_cache
 from html import escape
 from json import dumps
-from pathlib import Path
 
 from gps import GeoPoint, wgs84_geod
+from resources import resource_path
 
-LEAFLET = Path(__file__).parent / "assets" / "leaflet"
+LEAFLET = resource_path("assets", "leaflet")
 
 
 @lru_cache(maxsize=1)
