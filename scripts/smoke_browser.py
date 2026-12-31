@@ -94,7 +94,22 @@ def workflow(url: str, chromium: str | None) -> None:
             else:
                 assert len(ET.fromstring(data).findall(".//{*}Placemark")) == 2
 
-        page.get_by_text("Advanced: override intrinsics", exact=True).click()
+        # A changed setting marks results as out of date. An invalid one leaves them on screen.
+        bearing = page.get_by_label("Camera azimuth clockwise from north (°)")
+        update = page.get_by_role("button", name="Update targets")
+        before = page.locator("#gps-result").inner_text()
+        bearing.fill("999")
+        expect(page.locator("#stale-note")).to_be_visible()
+        update.click()
+        expect(page.get_by_text("Azimuth must be between 0 and 360 degrees.")).to_be_visible()
+        assert page.locator("#gps-result").inner_text() == before
+        assert page.locator("span.error").count() == 0
+        bearing.fill("180")
+        update.click()
+        expect(page.locator("#gps-result")).to_contain_text("Moved 2 earlier targets")
+        expect(page.locator("#stale-note")).to_be_hidden()
+
+        page.get_by_text("Lens settings", exact=True).click()
         page.get_by_role("textbox", name="Focal length (px)").fill("1800")
         page.get_by_role("textbox", name="Horizontal field of view (°)").fill("unused")
         page.get_by_role("button", name="Calculate GPS & Add Target").click()

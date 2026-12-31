@@ -8,6 +8,7 @@ services:
       target: ${CAM2COORDS_BUILD_TARGET:-inference}
     environment:
       CAM2COORDS_DEVICE: cpu
+      CAM2COORDS_MODEL: ${CAM2COORDS_MODEL:-da3metric-large}
       CAM2COORDS_DA3_RESOLUTION: ${CAM2COORDS_DA3_RESOLUTION:-504}
     ports:
       - "127.0.0.1:${CAM2COORDS_HOST_PORT:-7860}:7860"

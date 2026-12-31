@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +13,8 @@ from typing import Protocol
 import numpy as np
 
 import config
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,8 @@ class DepthResult:
     sky_mask: np.ndarray
     intrinsics: Intrinsics
     intrinsics_source: str
+    # DA3 metric depth is proportional to the focal length used to scale it.
+    depth_scales_with_focal: bool = False
 
     @property
     def size(self) -> tuple[int, int]:
@@ -45,6 +51,30 @@ class Estimator(Protocol):
 
 class ModelError(RuntimeError):
     """An actionable inference failure."""
+
+
+def focal_from_35mm(equivalent: float, size: tuple[int, int]) -> float:
+    """Convert a 35 mm equivalent focal length to pixels using the frame diagonal."""
+    return equivalent * math.hypot(*size) / math.hypot(36, 24)
+
+
+def _adapt_metric_prediction(prediction, sky: np.ndarray | None) -> DepthResult:
+    """Scale the single-branch metric network with an assumed focal length.
+
+    This network returns no intrinsics. choose_intrinsics rescales the depth when the
+    photo or the user supplies a focal length.
+    """
+    raw = np.asarray(prediction.depth[0], dtype=np.float32)
+    image = prediction.processed_images[0]
+    if sky is None or sky.shape != raw.shape or image.shape[:2] != raw.shape:
+        raise ModelError("DA3 did not return aligned image, depth and sky data. Check the pinned DA3 installation.")
+    height, width = raw.shape
+    focal = focal_from_35mm(config.ASSUMED_FOCAL_35MM, (width, height))
+    return DepthResult(
+        raw * np.float32(focal / config.DA3_CANONICAL_FOCAL), image, sky.astype(bool, copy=False),
+        Intrinsics(focal, focal, width / 2, height / 2),
+        f"Assumed {config.ASSUMED_FOCAL_35MM:g} mm phone lens", depth_scales_with_focal=True,
+    )
 
 
 def _adapt_prediction(prediction, branch_sky: np.ndarray | None) -> DepthResult:
@@ -61,18 +91,21 @@ def _adapt_prediction(prediction, branch_sky: np.ndarray | None) -> DepthResult:
         raise ModelError("DA3 did not return predicted intrinsics. Check the installed checkpoint and package.")
     k = prediction.intrinsics[0]
     intrinsics = Intrinsics(float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2]))
-    return DepthResult(depth, image, sky.astype(bool, copy=False), intrinsics, "DA3 prediction")
+    return DepthResult(depth, image, sky.astype(bool, copy=False), intrinsics, "DA3 prediction", True)
 
 
 class DepthEstimator:
     def __init__(
         self,
-        model_key: str = config.DEFAULT_MODEL,
+        model_key: str | None = None,
         device: str | None = None,
         process_resolution: int | None = None,
         checkpoint_dir: Path | None = None,
     ):
-        self.model_id = config.MODELS[model_key]
+        model_key = model_key or os.getenv("CAM2COORDS_MODEL", config.DEFAULT_MODEL)
+        if model_key not in config.MODELS:
+            raise ValueError(f"Model must be one of: {', '.join(config.MODELS)}.")
+        self.spec = config.MODELS[model_key]
         self.device = str(device) if device is not None else os.getenv("CAM2COORDS_DEVICE", "auto")
         if self.device not in config.DA3_DEVICES and not self.device.startswith("cuda:"):
             raise ValueError("DA3 device must be auto, cpu, or cuda.")
@@ -89,7 +122,13 @@ class DepthEstimator:
         self._model = None
         self._lock = Lock()
 
-    def _resolve_device(self, torch):
+    def weight_bytes(self) -> int:
+        if self.checkpoint_dir is not None:
+            return (self.checkpoint_dir / "model.safetensors").stat().st_size
+        return self.spec.weight_bytes
+
+    def resolve_device(self, torch) -> str:
+        """Select a device that can hold the weights. Auto mode falls back to CPU."""
         device = self.device
         if device == "cpu":
             return device
@@ -104,15 +143,19 @@ class DepthEstimator:
         gpu = torch.device(device)
         if gpu.index is not None and gpu.index >= torch.cuda.device_count():
             raise ModelError(f"CUDA device {gpu.index} is unavailable. Select an installed CUDA device.")
-        if torch.cuda.get_device_properties(gpu).total_memory < config.DA3_WEIGHT_BYTES:
+        if torch.cuda.get_device_properties(gpu).total_memory < self.weight_bytes():
+            size = f"{self.weight_bytes() / 2**30:.2f} GiB"
+            if self.device == "auto":
+                log.warning("The GPU cannot hold the %s checkpoint weights. Using the CPU.", size)
+                return "cpu"
             raise ModelError(
-                "This GPU has less than the 6.30 GiB required by the checkpoint weights alone. "
-                "Use a larger GPU, --device cpu with enough system RAM, or --mock."
+                f"This GPU has less than the {size} required by the checkpoint weights alone. "
+                "Use --model da3metric-large, --device cpu with enough system RAM, or --mock."
             )
         return device
 
     def _load(self, torch):
-        device = self._resolve_device(torch)
+        device = self.resolve_device(torch)
         try:
             from depth_anything_3.api import DepthAnything3
         except ImportError as exc:
@@ -131,8 +174,9 @@ class DepthEstimator:
                     return self.model(image, *args, **kwargs)
 
         try:
-            source = str(self.checkpoint_dir) if self.checkpoint_dir else self.model_id
-            model = InferenceModel.from_pretrained(source, revision=config.MODEL_REVISION)
+            source = str(self.checkpoint_dir) if self.checkpoint_dir else self.spec.repo_id
+            model = InferenceModel.from_pretrained(source, revision=self.spec.revision)
+            log.info("Loaded %s on %s", source, device)
             return model.to(device=device, dtype=torch.float32).eval()
         except torch.OutOfMemoryError:
             raise
@@ -160,14 +204,18 @@ class DepthEstimator:
                     nonlocal branch_sky
                     branch_sky = (output.sky[0, 0] >= 0.3).cpu().numpy()
 
-                hook = self._model.model.da3_metric.register_forward_hook(capture_sky)
+                # The nested network has a metric branch. The metric-only network is that branch.
+                network = self._model.model
+                nested = hasattr(network, "da3_metric")
+                metric_branch = network.da3_metric if nested else network
+                hook = metric_branch.register_forward_hook(capture_sky)
                 try:
                     prediction = self._model.inference(
                         [image_np], process_res=self.process_resolution, process_res_method="upper_bound_resize"
                     )
                 finally:
                     hook.remove()
-                return _adapt_prediction(prediction, branch_sky)
+                return (_adapt_prediction if nested else _adapt_metric_prediction)(prediction, branch_sky)
             except torch.OutOfMemoryError as exc:
                 raise ModelError(
                     "DA3 ran out of memory. Close other GPU workloads or restart with a lower "

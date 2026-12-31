@@ -74,7 +74,7 @@ Replace `RUN_ID` with the numeric ID from `gh run list`. A manual run uploads ar
 
 Tags with `-rc`, `-beta`, or `-alpha` are marked as pre-releases. The workflow checks uploaded files against their SHA256 hashes before publishing. Archives above 1,900 MiB are published as numbered parts with assembly instructions in the release notes.
 
-If you update the pinned checkpoint revision, update the two official file hashes in [desktop_models.py](desktop_models.py) as part of that change.
+If you update the pinned checkpoint revision, update its two file hashes in [config.py](config.py) as part of that change.
 
 ## Diagnose a build or release failure
 
@@ -87,6 +87,6 @@ If you update the pinned checkpoint revision, update the two official file hashe
 
 ## Related documents
 
-- [Standalone installation and use](README.md#standalone-executables)
+- [Download instructions shipped with each release](packaging/release-notes.md)
 - [Model contract and verification](docs/model_notes.md)
 - [Docker deployment](DOCKER.md)

@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 import app
-import config
 from model import DepthEstimator, ModelError
 
 
@@ -14,7 +13,7 @@ from model import DepthEstimator, ModelError
 )
 def test_local_device_selection(requested, has_cuda, memory, expected):
     torch = fake_torch(has_cuda, memory)
-    assert DepthEstimator(device=requested)._resolve_device(torch) == expected
+    assert DepthEstimator(device=requested).resolve_device(torch) == expected
 
 
 def fake_torch(has_cuda, memory):
@@ -32,7 +31,19 @@ def test_cuda_errors_before_checkpoint_loading():
     with pytest.raises(ModelError, match="CUDA is unavailable"):
         estimator._load(fake_torch(False, 0))
     with pytest.raises(ModelError, match="checkpoint weights alone"):
-        estimator._load(fake_torch(True, config.DA3_WEIGHT_BYTES - 1))
+        estimator._load(fake_torch(True, estimator.weight_bytes() - 1))
+
+
+def test_auto_mode_uses_the_cpu_when_the_gpu_is_too_small():
+    six_gib_laptop = fake_torch(True, 6141 * 2**20)
+    assert DepthEstimator("da3metric-large", device="auto").resolve_device(six_gib_laptop) == "cuda"
+    assert DepthEstimator("da3nested-giant-large-1.1", device="auto").resolve_device(six_gib_laptop) == "cpu"
+
+
+def test_unknown_model_is_rejected(monkeypatch):
+    monkeypatch.setenv("CAM2COORDS_MODEL", "imaginary")
+    with pytest.raises(ValueError, match="Model must be one of"):
+        DepthEstimator()
 
 
 def test_cli_overrides_environment_and_accepts_local_weights(monkeypatch, tmp_path):

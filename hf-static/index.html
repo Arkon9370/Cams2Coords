@@ -27,11 +27,11 @@
         <h2>From pixels to WGS84</h2>
         <div class="pipeline">
           <div class="pipeline-step"><span>Photo</span></div><div class="arrow" aria-hidden="true">→</div>
-          <div class="pipeline-step"><span>Metric depth &amp; intrinsics</span></div><div class="arrow" aria-hidden="true">→</div>
+          <div class="pipeline-step"><span>Metric depth</span></div><div class="arrow" aria-hidden="true">→</div>
           <div class="pipeline-step"><span>Camera geometry</span></div><div class="arrow" aria-hidden="true">→</div>
           <div class="pipeline-step"><span>WGS84 targets</span></div>
         </div>
-        <p class="body-text">Depth Anything 3 predicts optical-axis depth in metres and camera intrinsics. Cam2Coords unprojects each clicked pixel, rotates the result using camera attitude and heading, and projects the horizontal displacement onto WGS84.</p>
+        <p class="body-text">Depth Anything 3 predicts depth in metres, scaled by the focal length stored in the photo. Cam2Coords unprojects each clicked pixel, rotates the result using camera attitude and heading, and projects the horizontal displacement onto WGS84.</p>
       </div>
     </section>
 
@@ -39,18 +39,18 @@
       <div class="container">
         <h2>Geolocate multiple targets</h2>
         <div class="grid">
-          <div class="card"><h3>Automatic intrinsics</h3><p>Start with the model’s predicted focal lengths and principal point. Supply optional focal length, field of view or EXIF overrides.</p></div>
+          <div class="card"><h3>Reads your photo’s GPS</h3><p>Camera position, bearing and focal length fill in from the photo when it has them. You can also type them.</p></div>
           <div class="card"><h3>Map preview</h3><p>See the camera, true heading and estimated targets together. Use pitch, roll and magnetic declination when measured.</p></div>
           <div class="card"><h3>GIS downloads</h3><p>Export all selected targets to GeoJSON, CSV or KML, with camera position, bearing, depth and distance.</p></div>
         </div>
-        <p class="body-text">Monocular depth, camera pose and lens distortion affect accuracy. The app provides point estimates for exploration. Field benchmarks are pending.</p>
+        <p class="body-text">On 226 laser-measured targets in 30 KITTI street photos, the median error is 1.8 m with a survey-grade camera position. Phone GPS and compass errors add to that. <a href="https://github.com/Arkon9370/Cams2Coords/blob/main/docs/benchmark.md">See the benchmark</a>.</p>
       </div>
     </section>
   </main>
 
   <footer>
     <div class="container">
-      <p>Cam2Coords code is <a href="https://github.com/Arkon9370/Cams2Coords/blob/main/LICENSE">MIT</a>. The <a href="https://huggingface.co/depth-anything/DA3NESTED-GIANT-LARGE-1.1">DA3 checkpoint</a> is CC BY-NC 4.0 for non-commercial use.</p>
+      <p>Cam2Coords code is <a href="https://github.com/Arkon9370/Cams2Coords/blob/main/LICENSE">MIT</a>. The default <a href="https://huggingface.co/depth-anything/DA3METRIC-LARGE">DA3 model</a> is Apache 2.0.</p>
     </div>
   </footer>
 </body>

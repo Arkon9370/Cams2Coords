@@ -79,9 +79,11 @@ def ned_to_wgs84(
 
 def validate_lat_lon(lat: float | None, lon: float | None) -> str | None:
     """Return a human-readable error string, or None if valid."""
-    if lat is None or not (LAT_MIN <= lat <= LAT_MAX):
+    if lat is None or lon is None:
+        return "Enter the camera latitude and longitude."
+    if not (LAT_MIN <= lat <= LAT_MAX):
         return f"Latitude must be between {LAT_MIN} and {LAT_MAX} (got {lat})."
-    if lon is None or not (LON_MIN <= lon <= LON_MAX):
+    if not (LON_MIN <= lon <= LON_MAX):
         return f"Longitude must be between {LON_MIN} and {LON_MAX} (got {lon})."
     return None
 

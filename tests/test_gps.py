@@ -1,4 +1,3 @@
-import math
 import sys
 from pathlib import Path
 
@@ -82,3 +81,8 @@ def test_csv_export_has_header_and_row():
     lines = text.strip().splitlines()
     assert lines[0] == "label,latitude,longitude,depth_m"
     assert lines[1].startswith("target,28.6")
+
+
+def test_blank_location_asks_for_it():
+    assert "Enter" in validate_lat_lon(None, 10)
+    assert "None" not in validate_lat_lon(10, None)

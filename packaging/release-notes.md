@@ -1,6 +1,6 @@
 ## Standalone downloads
 
-Choose the archive for your OS and processor. Use CPU for any supported machine or CUDA for a compatible NVIDIA GPU. Extract the entire archive and start `Cam2Coords.exe` on Windows or `./Cam2Coords` on Linux. The first photo in real mode requires the DA3 checkpoint (6.30 GiB).
+Choose the archive for your OS and processor. Use CPU for any supported machine or CUDA for a compatible NVIDIA GPU. Extract the entire archive and start `Cam2Coords.exe` on Windows or `./Cam2Coords` on Linux. The first photo in real mode downloads the DA3 checkpoint (1.24 GiB).
 
 Verify your downloads against `SHA256SUMS.txt`. If an archive has numbered parts, download and verify all its parts before joining them.
 

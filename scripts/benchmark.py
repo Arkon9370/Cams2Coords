@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from functools import lru_cache
 import math
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ import numpy as np
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import config
 from gps import haversine_distance_m, validate_lat_lon
 from model import DepthEstimator, Estimator, FakeDepthEstimator, ModelError
 from pipeline import choose_intrinsics, locate, prepare_photo
@@ -30,7 +32,7 @@ def optional_float(row: dict, key: str) -> float | None:
     return float(value) if value else None
 
 
-def evaluate(row: dict, directory: Path, estimator: Estimator) -> dict:
+def evaluate(row: dict, directory: Path, prepare) -> dict:
     image_path = row["image_path"].strip()
     if not image_path:
         raise ValueError("image_path is required.")
@@ -41,8 +43,8 @@ def evaluate(row: dict, directory: Path, estimator: Estimator) -> dict:
     if reference_range is not None and (not math.isfinite(reference_range) or reference_range <= 0):
         raise ValueError("true_range_m must be a positive distance in metres.")
 
-    photo = prepare_photo(directory / image_path, estimator)
-    result = choose_intrinsics(photo, optional_float(row, "focal_px"), optional_float(row, "hfov_deg"))
+    photo = prepare(directory / image_path)
+    result = choose_intrinsics(photo, optional_float(row, "focal_px"), optional_float(row, "hfov_deg"), use_exif=True)
     x, y = int(row["px"]), int(row["py"])
     width, height = photo.source_size
     if not (0 <= x < width and 0 <= y < height):
@@ -64,6 +66,29 @@ def evaluate(row: dict, directory: Path, estimator: Estimator) -> dict:
     return measured
 
 
+def distance_table(results: list[dict]) -> list[str]:
+    """Group horizontal error by measured range, because it grows with distance."""
+    measured = [
+        (float(row["true_range_m"]), row["horizontal_error_m"])
+        for row in results if row["true_range_m"] and row["horizontal_error_m"] is not None
+    ]
+    lines = []
+    for low, high in ((0, 10), (10, 20), (20, 40), (40, 80), (80, math.inf)):
+        group = [(distance, error) for distance, error in measured if low <= distance < high]
+        if group:
+            label = f"{low}–{high} m" if math.isfinite(high) else f"Over {low} m"
+            relative = np.median([error / distance for distance, error in group])
+            errors = [error for _, error in group]
+            lines.append(
+                f"| {label} | {len(group)} | {np.median(errors):.2f} | {np.percentile(errors, 90):.2f} | {relative:.1%} |"
+            )
+    if not lines:
+        return []
+    header = ["", "| Distance | Targets | Median error (m) | P90 error (m) | Median error / distance |",
+              "| --- | ---: | ---: | ---: | ---: |"]
+    return header + lines
+
+
 def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = False) -> int:
     csv_output = output.with_suffix(".csv")
     summary_output = output.with_suffix(".md")
@@ -76,12 +101,14 @@ def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = F
             raise ValueError(f"Missing required columns: {', '.join(sorted(missing))}")
         rows = list(reader)
 
+    # Rows for one photo are usually adjacent, so its depth map can be reused.
+    prepare = lru_cache(maxsize=1)(lambda path: prepare_photo(path, estimator))
     results = []
     failed = 0
     for row in rows:
         record = {field: row.get(field) for field in OUTPUT_FIELDS}
         try:
-            record.update(evaluate(row, cases.parent, estimator))
+            record.update(evaluate(row, cases.parent, prepare))
         except (ValueError, TypeError, ModelError) as exc:
             record["error"] = str(exc)
             failed += 1
@@ -93,7 +120,7 @@ def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = F
         writer.writeheader()
         writer.writerows(results)
 
-    mode = "Synthetic mock estimator" if mock else "DA3 Nested Giant Large 1.1"
+    mode = "Synthetic mock estimator" if mock else estimator.spec.repo_id
     summary = [
         "# Cam2Coords benchmark", "", f"Estimator · {mode}", "",
         f"Evaluated **{len(results) - failed}** of **{len(results)}** cases. Failed cases **{failed}**.", "",
@@ -109,6 +136,7 @@ def benchmark(cases: Path, output: Path, estimator: Estimator, *, mock: bool = F
                     f"| {metric} | {len(values)} | {np.mean(values):.3f} | "
                     f"{np.median(values):.3f} | {np.percentile(values, 90):.3f} |"
                 )
+        summary.extend(distance_table(results))
     summary_output.write_text("\n".join(summary) + "\n", encoding="utf-8")
     return failed
 
@@ -118,8 +146,13 @@ def main() -> int:
     parser.add_argument("cases", type=Path)
     parser.add_argument("--output", type=Path, default=Path("benchmark_results"))
     parser.add_argument("--mock", action="store_true")
+    parser.add_argument("--model", choices=config.MODELS)
+    parser.add_argument("--device", choices=config.DA3_DEVICES)
+    parser.add_argument("--checkpoint-dir", type=Path)
     args = parser.parse_args()
-    estimator = FakeDepthEstimator() if args.mock else DepthEstimator()
+    estimator = FakeDepthEstimator() if args.mock else DepthEstimator(
+        args.model, device=args.device, checkpoint_dir=args.checkpoint_dir,
+    )
     try:
         failures = benchmark(args.cases, args.output, estimator, mock=args.mock)
     except (OSError, ValueError) as exc:

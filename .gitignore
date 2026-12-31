@@ -12,6 +12,7 @@ env/
 # Local outputs / exports
 *.geojson
 *.csv
+!docs/kitti_results.csv
 !examples/*.csv
 
 # Secrets — never commit these

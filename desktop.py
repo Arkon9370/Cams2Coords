@@ -121,8 +121,9 @@ def check_inference() -> None:
             for child in node:
                 check_objects(child)
 
-    model_config = load_config(str(MODEL_REGISTRY["da3nested-giant-large"]))
-    check_objects(OmegaConf.to_container(model_config, resolve=True))
+    for name in ("da3metric-large", "da3nested-giant-large"):
+        model_config = load_config(str(MODEL_REGISTRY[name]))
+        check_objects(OmegaConf.to_container(model_config, resolve=True))
     with TemporaryDirectory(prefix="selftest-", dir=user_directory()) as temp:
         photo = Path(temp) / "test.png"
         Image.new("RGB", (32, 32)).save(photo)
@@ -138,6 +139,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"Cam2Coords {version}")
     parser.add_argument("--device", choices=config.DA3_DEVICES, default=os.getenv("CAM2COORDS_DEVICE", "auto"))
+    parser.add_argument("--model", choices=config.MODELS, help=f"DA3 checkpoint (default: {config.DEFAULT_MODEL}).")
     parser.add_argument("--port", type=int, help="Preferred local port (default: 8000, 0 selects a free port).")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--selftest", action="store_true", help="Check HTTP, native libraries and synthetic depth.")
@@ -194,20 +196,12 @@ def serve(args, port: int) -> int:
         import torch
 
         from desktop_models import DesktopEstimator
-        from model import ModelError
 
-        device = args.device
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-            reason = "CUDA available" if device == "cuda" else "CUDA unavailable"
-        else:
-            reason = "explicit selection"
-        if device == "cuda" and not torch.cuda.is_available():
-            raise ModelError("CUDA is unavailable. Use --device cpu or install a compatible NVIDIA driver and CUDA build.")
-        log.info("Device: %s (%s)", device, reason)
         estimator = DesktopEstimator(
-            device=device, process_resolution=args.resolution, checkpoint_dir=args.checkpoint_dir, models_dir=models,
+            model_key=args.model, device=args.device, process_resolution=args.resolution,
+            checkpoint_dir=args.checkpoint_dir, models_dir=models,
         )
+        log.info("Device: %s (%s)", estimator.resolve_device(torch), f"requested {args.device}")
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 

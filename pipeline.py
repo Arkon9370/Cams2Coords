@@ -7,11 +7,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 
 import config
 from geometry import pixel_to_ned
 from gps import GeoPoint, ned_to_wgs84, validate_lat_lon
-from model import DepthResult, Estimator, Intrinsics
+from model import DepthResult, Estimator, Intrinsics, focal_from_35mm
 from utils import downscale_if_needed, load_image, validate_azimuth
 
 
@@ -49,14 +50,18 @@ def choose_intrinsics(
         focal_px = width / (2 * math.tan(half_angle))
         source = "Manual horizontal FOV"
     elif use_exif and equivalent is not None and math.isfinite(equivalent) and equivalent > 0:
-        focal_px = equivalent * math.hypot(width, height) / math.hypot(36, 24)
+        focal_px = focal_from_35mm(equivalent, (width, height))
         source = "EXIF 35 mm equivalent"
 
     if focal_px is not None:
         if not math.isfinite(focal_px) or focal_px <= 0:
             raise ValueError("Focal length must be a finite positive number of pixels.")
         k = Intrinsics(focal_px, focal_px, width / 2, height / 2).scaled(photo.source_size, result.size)
-        result = replace(result, intrinsics=k, intrinsics_source=source)
+        depth = result.depth_metres
+        if result.depth_scales_with_focal:
+            previous = result.intrinsics
+            depth = depth * np.float32((k.fx + k.fy) / (previous.fx + previous.fy))
+        result = replace(result, depth_metres=depth, intrinsics=k, intrinsics_source=source)
     k = result.intrinsics
     if not all(math.isfinite(value) for value in (k.fx, k.fy, k.cx, k.cy)) or min(k.fx, k.fy) <= 0:
         raise ValueError("Predicted intrinsics are invalid. Enter a focal length or horizontal field of view.")
@@ -69,6 +74,11 @@ def intrinsics_status(result: DepthResult) -> str:
     status = f"Focal length {k.fx:.1f} × {k.fy:.1f} px ({result.intrinsics_source}). Horizontal FOV {hfov:.1f}°."
     if not 20 <= hfov <= 140:
         status += " The field of view is outside the expected 20–140° range. Check the intrinsics."
+    if result.intrinsics_source.startswith("Assumed"):
+        status += (
+            "\n\n⚠️ **No focal length found in this photo.** Distances scale directly with it. Enter the focal "
+            "length or field of view under **Lens settings** for a usable result."
+        )
     return status
 
 
